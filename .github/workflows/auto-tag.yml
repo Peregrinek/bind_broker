@@ -1,0 +1,70 @@
+name: auto-tag
+
+# Push to main -> derive next semver from conventional commits -> push tag.
+# The tag push then triggers release.yml (build + GitHub Release). Manual
+# tags keep working and take precedence (HEAD already tagged -> no-op).
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Derive next version from conventional commits
+        id: ver
+        run: |
+          set -euo pipefail
+          # HEAD already carries a release tag: nothing to do
+          if git tag --points-at HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "HEAD already tagged, skipping"
+            exit 0
+          fi
+          last=$(git tag -l --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          if [ -z "$last" ]; then
+            echo "no tags yet, starting at v0.0.1"
+            echo "tag=v0.0.1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          msgs=$(git log --pretty=format:'%s%n%b' "${last}..HEAD")
+          IFS='.' read -r maj min pat <<< "${last#v}"
+          if grep -qE '(^|[[:space:]])BREAKING CHANGE(:| )|^[a-zA-Z]+(\([^)]*\))?!:' <<< "$msgs"; then
+            next="v$((maj + 1)).0.0"
+          elif grep -qE '^feat(\([^)]*\))?!?:' <<< "$msgs"; then
+            next="v${maj}.$((min + 1)).0"
+          elif grep -qE '^(fix|perf|refactor|revert|chore|build|ci|docs|style|test)(\([^)]*\))?!?:' <<< "$msgs"; then
+            next="v${maj}.${min}.$((pat + 1))"
+          else
+            echo "no release-worthy commits since ${last}, skipping"
+            exit 0
+          fi
+          echo "next version: ${last} -> ${next}"
+          echo "tag=${next}" >> "$GITHUB_OUTPUT"
+
+      - name: Create and push tag
+        if: ${{ steps.ver.outputs.tag != '' }}
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1; then
+            echo "tag $TAG already exists on origin, skipping"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898082+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "bbkr $TAG"
+          git push origin "$TAG"
+          echo "pushed $TAG — release workflow will pick it up"

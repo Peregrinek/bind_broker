@@ -188,8 +188,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 
 Always build with `-trimpath` so no build-machine paths can leak into runtime panics.
 CI (`.github/workflows/ci.yml`) enforces gofmt/vet/build and scans the binary for
-Windows paths; pushing a `v*` tag publishes release tarballs (linux amd64/arm64 +
-`init-named.sh` + `install.sh` + checksums) via `.github/workflows/release.yml`.
+Windows paths. Releases are fully automatic: a push to `main` is versioned by
+`auto-tag.yml` from conventional commits (`feat` → minor, `fix`/`chore`/… → patch,
+`!`/`BREAKING CHANGE` → major; docs-only or non-conventional commits do not release),
+and the resulting `v*` tag triggers `release.yml`, which publishes tarballs
+(linux amd64/arm64 + `init-named.sh` + `install.sh` + checksums). Manual `v*` tags
+still work and skip auto-tagging.
 
 ## License
 

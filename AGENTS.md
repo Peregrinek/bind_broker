@@ -45,8 +45,10 @@
 - 文件写一律 temp+fsync+rename；保留 `.prev` 一代供回滚（DESIGN §5.3）。
 - exec rndc 一律带超时与输出截断（审计 `rndc_tail` ≤ 4KB）。
 - 提交门槛：`gofmt -l` 空 + `go vet ./...` + 交叉编译通过（仓库无测试文件，见“验证与调试”）。
-- CI/CD：`.github/workflows/ci.yml`（gofmt/vet/build/shellcheck）与 `release.yml`
-  （推 `v*` tag → GitHub Release 发布 linux amd64/arm64 tar.gz + sha256 + init 脚本）。
+- CI/CD：`.github/workflows/ci.yml`（gofmt/vet/build/shellcheck）；`auto-tag.yml`
+  （push main → 按 conventional commits 推断 semver 自动打 tag）；`release.yml`
+  （`v*` tag → GitHub Release 发布 linux amd64/arm64 tar.gz + sha256 + 部署脚本）。
+  提交信息遵守 conventional commits，否则不触发发版。
 
 ## 构建与开发（代码里程碑启用）
 

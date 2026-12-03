@@ -181,9 +181,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 ```
 
 务必带 `-trimpath`，避免构建机路径泄漏进运行时 panic 输出。
-CI（`.github/workflows/ci.yml`）强制 gofmt/vet/build 并扫描二进制中的 Windows 路径；
-推 `v*` tag 由 `.github/workflows/release.yml` 发布 tarball（linux amd64/arm64 +
-`init-named.sh` + `install.sh` + checksums）。
+CI（`.github/workflows/ci.yml`）强制 gofmt/vet/build 并扫描二进制中的 Windows 路径。
+发布全自动：push 到 `main` 后 `auto-tag.yml` 按 conventional commits 推断版本
+（`feat` → minor，`fix`/`chore`/… → patch，`!`/`BREAKING CHANGE` → major；纯文档或
+不符合约定的提交不发版），打出的 `v*` tag 触发 `release.yml` 发布 tarball
+（linux amd64/arm64 + `init-named.sh` + `install.sh` + checksums）；手动打 tag
+依旧有效且优先。
 
 ## 许可
 
