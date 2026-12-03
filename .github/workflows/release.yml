@@ -1,0 +1,53 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: gates (gofmt + vet)
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+
+      - name: build and package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.Version=${version}" \
+              -o dist/bbkr ./bbkr
+            # bundle the binary with the deployment scripts
+            stage="dist/bbkr-${version}-linux-${arch}"
+            mkdir -p "$stage"
+            mv dist/bbkr "$stage/bbkr"
+            cp scripts/init-named.sh "$stage/init-named.sh"
+            cp scripts/install.sh "$stage/install.sh"
+            chmod 0755 "$stage/bbkr" "$stage/init-named.sh" "$stage/install.sh"
+            tar -C dist -czf "dist/bbkr-${version}-linux-${arch}.tar.gz" "$(basename "$stage")"
+            rm -rf "$stage"
+          done
+          cd dist && sha256sum *.tar.gz > checksums.txt
+
+      - name: publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/checksums.txt
+          generate_release_notes: true

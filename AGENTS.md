@@ -1,0 +1,104 @@
+# bind_broker — Agent 配置
+
+> **状态：设计阶段**。v0.0.1 范围冻结在 `DESIGN/DESIGN.md`；尚无实现代码。
+> 动代码前先读 DESIGN §3（API）与 §4（安全模型），二者是冻结面，改动需先改 DESIGN 并升版本。
+
+## 定位
+
+跑在每台 BIND 主机上的单功能 daemon：zone 生命周期 / 记录事务 / dump / status 的
+鉴权 HTTP API。
+
+## Shell / 环境
+
+- 使用 **bash**（Git Bash）作为默认 shell。
+- Python / conda 命令前先 `source /c/ProgramData/miniconda3/etc/profile.d/conda.sh && conda activate LAB`。
+- Go 在 Windows 侧（WSL 无 Go）：交叉编译 `GOOS=linux`。
+
+## 语言规范
+
+- 代码注释与 Markdown 可中文；**README.md 权威英文**，`docs/i18n/README-zh-cn.md` 为译本，
+  两份同步维护。
+- API `message`/`error`、日志、CLI 输出、audit 字段、git commit 一律**英文**。
+- 品牌/项目名写作 `bind_broker`（仓库/模块名）；二进制只有 `bbkr`（daemon + 离线
+  子命令 `token`/`fingerprint`），unit/用户名同 `bbkr`。
+
+## 技术栈（v0.0.1 冻结）
+
+- Go 1.26；**stdlib `net/http` + `log/slog`**，不引 web 框架。
+- 依赖仅两个：`github.com/miekg/dns`（AXFR dump / 记录解析渲染）、`gopkg.in/yaml.v3`（配置）。
+  新增依赖需要在 DESIGN 里说明理由。
+- 无数据库：自有数据（cert/key、tokens.json、state.json）在 `store_dir` 下原子写，
+  日志归 `/var/log/bbkr`（DESIGN §4.4/§6）。
+- 布局：入口 `bbkr/`（不用 `cmd/`，Windows 下路径敲 `cmd` 会弹终端），仓库根级包
+  `{api,bindexec,registry,token,audit,config}`；根目录另有 `example.config.yaml`
+  （带注释的配置样例）；`scripts/` 放部署脚本（init-named.sh / install.sh），
+  `tools/` 放验证脚本（e2e.sh）。
+
+## 约定
+
+- health 用 `/health`；其余 API 前缀 `/rzovr/v1`；semver tag；破坏性变更升主版本并保留旧前缀一个版本。
+- 统一响应信封：成功 `{code:0,message:"ok",ts,request_id,data}`；错误
+  `{code:<HTTP状态>,message,error:"<stable_code>",ts,request_id}`；`error` 为稳定字符串
+  （`zone_exists` / `not_managed` / `invalid_record` / `rndc_failed` …），客户端按其分支。
+- **令牌静态只存 SHA-256**；明文仅 `bbkr token create` 的 stdout 一次；日志/审计只记 id + sha 前 8 位。
+- 常量时间比较 token；变更 verb 全部过幂等键中间件。
+- 文件写一律 temp+fsync+rename；保留 `.prev` 一代供回滚（DESIGN §5.3）。
+- exec rndc 一律带超时与输出截断（审计 `rndc_tail` ≤ 4KB）。
+- 提交门槛：`gofmt -l` 空 + `go vet ./...` + 交叉编译通过（仓库无测试文件，见“验证与调试”）。
+- CI/CD：`.github/workflows/ci.yml`（gofmt/vet/build/shellcheck）与 `release.yml`
+  （推 `v*` tag → GitHub Release 发布 linux amd64/arm64 tar.gz + sha256 + init 脚本）。
+
+## 构建与开发（代码里程碑启用）
+
+```bash
+go test ./... && go vet ./... && gofmt -l .
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/bbkr ./bbkr
+```
+
+- 集成验证需要真 BIND：容器或 VM（版本矩阵 9.18 / 9.20）；部署走 `scripts/install.sh`
+  一键（或 `scripts/init-named.sh` 初始化 + README 手动步骤）；`tools/e2e.sh` 是
+  全链路验证脚本（退出码非零即红）。
+- 默认端口 `9477`（loopback）；管理网绑定地址见配置 `listen`。
+
+## 坑位备忘（BIND 侧实测）
+
+- `rndc addzone` 要求 master file **先存在**（9.20 实测：allow-update/update-policy/
+  dynamic/省 file 均不豁免）→ broker 的 create 流程必须**先写文件再 addzone**。
+- `named.conf.options` 缺 `allow-new-zones yes;` 时 addzone 报
+  `Not allowing new zones in view '_default'`。
+- unit 名因镜像而异（`bind9.service` / `named.service`），文档与脚本不要写死。
+- BIND ACL 语义：`listen-on { 0.0.0.0; }` 是 /32 单地址不是通配，通配写 `any`。
+- Ubuntu 的 systemd-resolved stub（127.0.0.53:53）会与 named 抢端口：
+  `DNSStubListener=no` 处理。
+- 主机自己的 resolv.conf **不要**指向本机 BIND（recursion no → 日常解析全 REFUSED）。
+- rndc 控制通道只有回环 TCP：`controls` 的 `unix` 变体在 BIND 语法里是
+  `unsupported; # not implemented`，没有 Unix socket 路径可走。
+- named 绑定接口是**整接口全有全无**：某接口上任一地址 bind 失败（如 WSL mirrored
+  模式下 lo 的 `10.255.255.254/32`）会导致整个接口被忽略，127.0.0.1:53 也一并消失；
+  用显式 `listen-on` 规避。
+- BIND 9.20 实测：addzone 时区内 NS 没有 A/AAAA 地址记录 = **致命错误**
+  （`not loaded due to errors`，不是警告）；新建 zone 的 stanza 必须带
+  `check-integrity no;` 且附 glue，否则 bootstrap 必死；zone 完全没 NS 也拒载。
+- `rndc modzone` 只改配置文本：zone 级 `rndc reload <zone>` 对已加载 zone 不会应用
+  新 file 路径 / dnssec-policy（reload 报 `up-to-date` 跳过），必须配**全量**
+  `rndc reload` 才生效；运行时验证用 `rndc zonestatus` 的 `files:` / `secure:` 字段
+  （showzone 只反映配置，会说谎）。
+- inline-signing 的 served serial 由 named 独立维护，**领先于**未签名文件 serial；
+  reload 后校验对签名 zone 只能用 `served ≥ file`，相等判定会误报 drift。
+- WSL mirrored 网络会拦截 **loopback:53** 的 DNS 流量（dns tunneling），named 在
+  127.0.0.1:53 上对 WSL 内部也不可达（953/其他端口正常）；验证环境用实地址作
+  `dns_addr`（如 docker0 的 172.17.0.1），生产主机不受影响。另外本机发出的查询
+  在 named 看来源地址是 `10.255.255.254`（lo 上的特殊地址），AXFR 要能过
+  allow-transfer 需把它配进 `mgmt_cidr`。
+
+## 验证与调试
+
+- **仓库不留单元测试**：无 `*_test.go`；仓库有且只有一种版本的代码。
+  唯一例外：`tools/e2e.sh`（对着真 BIND 的全链路验证，不算代码的另一版本）。
+- **debug 一律走日志**：slog JSON（stderr → journald）+ `audit.jsonl`（含 `rndc_tail`）；
+  日志/审计永不含明文 token。
+- 集成验证：`scripts/init-named.sh` 初始化真 BIND（9.18 / 9.20）后跑 `tools/e2e.sh`
+  全链路（含 §7 失败语义与安全项：错 token 401、reader 变更 403、glob 外 403、
+  重放幂等、审计无明文 token）。
+- 部署：systemd unit（`bbkr.service`，User=bbkr、ProtectSystem=strict +
+  ReadWritePaths=zones_dir）真机起一遍 + health 通。

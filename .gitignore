@@ -1,0 +1,14 @@
+# build artifacts
+/bin/
+/dist/
+*.test
+coverage.out
+
+# runtime data (state, audit, certs) — never in git
+/data/
+*.log
+
+# editor / os noise
+.idea/
+.vscode/
+.DS_Store

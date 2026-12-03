@@ -1,0 +1,53 @@
+# bbkr example configuration — copy to /etc/bbkr/config.yaml (0600) and adjust.
+# Reference: DESIGN/DESIGN.md §6. Every value below is the built-in default
+# unless noted. Environment overrides use the BB_ prefix (BB_LISTEN,
+# BB_DNS_ADDR, BB_LOGGING_LEVEL, ...; secrets are never taken from env).
+
+# API listen address (TLS is always on; self-signed cert is generated on
+# first start). Remote-managed hosts: use the management-network address.
+listen: "127.0.0.1:9477"
+
+# Local named query address used for SOA verification and AXFR dumps.
+# Keep 127.0.0.1:53 on normal hosts; only point elsewhere when loopback:53
+# is unusable (e.g. WSL mirrored networking). The host part is also
+# allow-listed in every generated allow-transfer clause.
+dns_addr: "127.0.0.1:53"
+
+# All broker-owned data lives here (0700, owner bbkr); fixed file names:
+#   broker.crt / broker.key  — TLS material (auto-generated)
+#   tokens.json              — token store, managed by `bbkr token`
+#   state.json               — managed-zone registry
+#   bbkr.pid                 — daemon pid (SIGHUP target for `bbkr token`)
+store_dir: "/var/lib/bbkr"
+
+# Audit log directory (0750, owner bbkr):
+#   audit.jsonl                  — append-only audit trail
+#   audit-YYYYMMDD.jsonl.tar.gz  — daily rotation archives
+log_dir: "/var/log/bbkr"
+
+# Master files directory. The broker is the ONLY writer; must be writable
+# by the bbkr user (group bind, mode 2775 — see scripts/init-named.sh).
+zones_dir: "/etc/bind/zones"
+
+# Management network CIDR added to every generated allow-transfer clause
+# (controller-side AXFR for verification). Empty = loopback + dns_addr only.
+mgmt_cidr: ""
+
+rndc:
+  path: "/usr/sbin/rndc"   # auto-detected by scripts/init-named.sh
+  timeout_s: 10
+
+zone_guard:
+  # Zone-creation whitelist by suffix; empty = unrestricted.
+  allowed_suffixes: []
+
+dnssec:
+  # dnssec-policy name used for signed zones; built-in "default" =
+  # ECDSA P-256 KSK+ZSK with NSEC. Keys are generated and rolled by named
+  # inside key_directory — the broker never touches them.
+  policy: "default"
+  key_directory: "/var/lib/bind/keys"
+
+logging:
+  level: "info"            # debug | info | warn | error
+  audit_keep_days: 30      # audit-*.jsonl.tar.gz retention; 0 = keep forever
