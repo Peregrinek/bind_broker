@@ -146,9 +146,14 @@ systemctl is-active --quiet bbkr || { journalctl -u bbkr -n 20 --no-pager; die "
 log "bbkr service active"
 
 # ------------------------------------------------------ 5. bootstrap token
+# Capture the create output (the plaintext is printed here and ONLY here) so it
+# can be repeated inside the "deployment complete" summary below, where it is
+# far easier to spot and copy than buried mid-install.
+TOKEN_CREATED=""
 if su -s /bin/bash bbkr -c "$BIN_PATH token list" 2>/dev/null | grep -q "^no tokens"; then
-	log "no tokens yet — creating initial admin token (plaintext shown ONCE)"
-	su -s /bin/bash bbkr -c "$BIN_PATH token create --id admin --role admin"
+	log "no tokens yet — creating initial admin token (plaintext shown ONCE, repeated in the summary below)"
+	TOKEN_CREATED=$(su -s /bin/bash bbkr -c "$BIN_PATH token create --id admin --role admin" 2>&1) \
+		|| die "token create failed: ${TOKEN_CREATED}"
 else
 	log "token store already populated, leaving it untouched"
 fi
@@ -167,5 +172,15 @@ log "   tls sha256  : ${FP}   (pin this on clients, out of band)"
 log "   health      : ${HEALTH:-<no response from this host — check firewall/listen>}"
 log "   config      : ${CONFIG}"
 log "   logs        : journalctl -u bbkr | ${LOG_DIR:-/var/log/bbkr}/audit.jsonl"
+if [ -n "$TOKEN_CREATED" ]; then
+	log " ------------------------------------------------------------"
+	log " initial admin token (plaintext shown ONCE — copy it now):"
+	while IFS= read -r _tok_line; do
+		log "   ${_tok_line}"
+	done <<< "$TOKEN_CREATED"
+	log " ------------------------------------------------------------"
+else
+	log " admin token : store already populated (plaintext not re-shown)"
+fi
 log " verify e2e    : sudo TOKEN=bb_xxx DNS=127.0.0.1 bash tools/e2e.sh"
 log "============================================================"
