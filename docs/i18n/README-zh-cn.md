@@ -168,7 +168,7 @@ BIND ≥ 9.20 会拒绝加载"区内 NS 没有 A/AAAA glue"的 zone，所以创�
 | 重载配置/令牌 | `systemctl reload bbkr`（SIGHUP） |
 | 轮换 token | `bbkr token create` 新 → 下发 → `bbkr token revoke --id 旧` |
 | 换证书 | 替换 `store_dir` 里的 `broker.crt`/`broker.key` → `systemctl restart bbkr` → 客户端重新 pin |
-| 升级 | 替换 `/usr/local/bin/bbkr` → `systemctl restart bbkr`；`store_dir` 状态不受影响 |
+| 升级 | `sudo bash scripts/update.sh`（只换二进制 + 重启，失败自动回滚；config/tokens/zones 不受影响）——若需同时刷新 systemd unit 则重跑 `install.sh` |
 | 坏变更回滚 | 自动：任何失败的变更都会恢复 `<zone>.db.prev` 并重新 reload |
 
 ## 源码构建
@@ -187,7 +187,7 @@ CI（`.github/workflows/ci.yml`）强制 gofmt/vet/build 并扫描二进制中�
 不符合约定的提交不发版），然后**直接调用** `release.yml` 发布 tarball
 （GITHUB_TOKEN 推的 tag 不会触发 `on: push` —— GitHub 防递归规则，故用
  workflow_call 串联）；产物：linux amd64/arm64 + `init-named.sh` + `install.sh` +
- checksums。手动 `v*` tag 依旧有效；`release.yml` 也可手动 dispatch 补发任意 tag。
+ `update.sh` + checksums。手动 `v*` tag 依旧有效；`release.yml` 也可手动 dispatch 补发任意 tag。
 
 ## 许可
 

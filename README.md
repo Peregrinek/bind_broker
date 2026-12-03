@@ -174,7 +174,7 @@ Records can then be mutated atomically via `records:apply` / `records` (see the
 | Reload config/tokens | `systemctl reload bbkr` (SIGHUP) |
 | Rotate token | `bbkr token create` new → distribute → `bbkr token revoke --id old` |
 | Replace certificate | put new `broker.crt`/`broker.key` into `store_dir`, `systemctl restart bbkr`, re-pin clients |
-| Upgrade | replace `/usr/local/bin/bbkr`, `systemctl restart bbkr`; state (`store_dir`) is untouched |
+| Upgrade | `sudo bash scripts/update.sh` (binary swap + restart, auto-rollback; config/tokens/zones untouched) — or re-run `install.sh` to also refresh the unit |
 | Rollback of a bad change | automatic: every failed mutation restores `<zone>.db.prev` and reloads |
 
 ## Build from source
@@ -193,7 +193,7 @@ Windows paths. Releases are fully automatic: a push to `main` is versioned by
 `!`/`BREAKING CHANGE` → major; docs-only or non-conventional commits do not release),
 which then calls `release.yml` directly (tags pushed with the workflow token cannot
 trigger `on: push` — GitHub anti-recursion rule) to publish tarballs
-(linux amd64/arm64 + `init-named.sh` + `install.sh` + checksums). Manual `v*` tags
+(linux amd64/arm64 + `init-named.sh` + `install.sh` + `update.sh` + checksums). Manual `v*` tags
 still work, and `release.yml` can also be dispatched by hand to (re)publish any tag.
 
 ## License
