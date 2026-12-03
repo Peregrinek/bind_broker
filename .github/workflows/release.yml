@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0   # full history + tags: needed for the commit changelog
 
       - uses: actions/setup-go@v5
         with:
@@ -60,11 +61,49 @@ jobs:
             mv dist/bbkr "$stage/bbkr"
             cp scripts/init-named.sh "$stage/init-named.sh"
             cp scripts/install.sh "$stage/install.sh"
-            chmod 0755 "$stage/bbkr" "$stage/init-named.sh" "$stage/install.sh"
+            cp scripts/update.sh "$stage/update.sh"
+            chmod 0755 "$stage/bbkr" "$stage/init-named.sh" "$stage/install.sh" "$stage/update.sh"
             tar -C dist -czf "dist/bbkr-${version}-linux-${arch}.tar.gz" "$(basename "$stage")"
             rm -rf "$stage"
           done
           cd dist && sha256sum *.tar.gz > checksums.txt
+
+      # Inline the full commit changelog into the release body instead of
+      # leaving softprops' bare "Full Changelog: .../commits/<tag>" link.
+      - name: build release changelog
+        env:
+          VERSION: ${{ inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${VERSION}"
+          # latest tag before this one (empty for the very first release)
+          prev="$(git describe --tags --abbrev=0 "${version}^" 2>/dev/null || true)"
+          if [ -n "$prev" ]; then
+            range="${prev}..${version}"
+            heading="Changes since ${prev}"
+          else
+            range="${version}"
+            heading="Initial release - all commits"
+          fi
+          fmt='- %s ([%h](https://github.com/'"${REPO}"'/commit/%H))'
+          {
+            echo "## ${version}"
+            echo
+            echo "${heading}. Full commit changelog:"
+            echo
+            git log --no-merges --date=short --pretty=format:"${fmt}" "$range"
+            echo
+            echo
+            echo "### Downloads (linux)"
+            echo
+            echo "- \`bbkr-${version}-linux-amd64.tar.gz\`"
+            echo "- \`bbkr-${version}-linux-arm64.tar.gz\`"
+            echo "- \`checksums.txt\` (sha256)"
+            echo
+            echo "Deploy: extract, then \`sudo bash install.sh\` (or \`sudo BBKR_BIN=./bbkr bash install.sh\`)."
+          } > body.md
+          echo "----- release body -----"; cat body.md
 
       - name: publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -73,4 +112,5 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/checksums.txt
-          generate_release_notes: true
+          body_path: body.md
+          generate_release_notes: false
