@@ -191,9 +191,10 @@ CI (`.github/workflows/ci.yml`) enforces gofmt/vet/build and scans the binary fo
 Windows paths. Releases are fully automatic: a push to `main` is versioned by
 `auto-tag.yml` from conventional commits (`feat` → minor, `fix`/`chore`/… → patch,
 `!`/`BREAKING CHANGE` → major; docs-only or non-conventional commits do not release),
-and the resulting `v*` tag triggers `release.yml`, which publishes tarballs
+which then calls `release.yml` directly (tags pushed with the workflow token cannot
+trigger `on: push` — GitHub anti-recursion rule) to publish tarballs
 (linux amd64/arm64 + `init-named.sh` + `install.sh` + checksums). Manual `v*` tags
-still work and skip auto-tagging.
+still work, and `release.yml` can also be dispatched by hand to (re)publish any tag.
 
 ## License
 

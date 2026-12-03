@@ -18,6 +18,8 @@ concurrency:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,4 +69,15 @@ jobs:
           git config user.email "41898082+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "bbkr $TAG"
           git push origin "$TAG"
-          echo "pushed $TAG — release workflow will pick it up"
+          echo "pushed $TAG — release job will pick it up"
+
+  # The tag push above uses GITHUB_TOKEN, which cannot trigger release.yml via
+  # `on: push` — so call it directly as a reusable workflow instead.
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    permissions:
+      contents: write

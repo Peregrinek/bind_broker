@@ -184,9 +184,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 CI（`.github/workflows/ci.yml`）强制 gofmt/vet/build 并扫描二进制中的 Windows 路径。
 发布全自动：push 到 `main` 后 `auto-tag.yml` 按 conventional commits 推断版本
 （`feat` → minor，`fix`/`chore`/… → patch，`!`/`BREAKING CHANGE` → major；纯文档或
-不符合约定的提交不发版），打出的 `v*` tag 触发 `release.yml` 发布 tarball
-（linux amd64/arm64 + `init-named.sh` + `install.sh` + checksums）；手动打 tag
-依旧有效且优先。
+不符合约定的提交不发版），然后**直接调用** `release.yml` 发布 tarball
+（GITHUB_TOKEN 推的 tag 不会触发 `on: push` —— GitHub 防递归规则，故用
+ workflow_call 串联）；产物：linux amd64/arm64 + `init-named.sh` + `install.sh` +
+ checksums。手动 `v*` tag 依旧有效；`release.yml` 也可手动 dispatch 补发任意 tag。
 
 ## 许可
 

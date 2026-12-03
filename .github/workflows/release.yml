@@ -1,9 +1,27 @@
 name: release
 
+# Triggers:
+#   - manual `v*` tag push
+#   - called by auto-tag.yml after it pushes a tag (tags pushed with
+#     GITHUB_TOKEN do NOT trigger `on: push` workflows — anti-recursion rule,
+#     hence the reusable-workflow wiring)
+#   - manual dispatch to (re)publish an existing tag
+
 on:
   push:
     tags:
       - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.0.1"
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -13,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-go@v5
         with:
@@ -24,9 +44,11 @@ jobs:
           go vet ./...
 
       - name: build and package
+        env:
+          VERSION: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME}"
+          version="${VERSION}"
           mkdir -p dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
@@ -47,6 +69,7 @@ jobs:
       - name: publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: |
             dist/*.tar.gz
             dist/checksums.txt
