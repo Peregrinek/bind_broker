@@ -34,7 +34,7 @@ overrides (set them on the `sudo` command):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts/install.sh \
-  | sudo VERSION=v0.0.1 MGMT_CIDR=100.64.0.0/12 bash
+  | sudo VERSION=v0.0.2 MGMT_CIDR=100.64.0.0/12 bash
 # from a checkout with a locally built binary:
 sudo BBKR_BIN=./bin/bbkr bash scripts/install.sh
 ```
@@ -187,14 +187,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 ```
 
 Always build with `-trimpath` so no build-machine paths can leak into runtime panics.
-CI (`.github/workflows/ci.yml`) enforces gofmt/vet/build and scans the binary for
-Windows paths. Releases are fully automatic: a push to `main` is versioned by
-`auto-tag.yml` from conventional commits (`feat` → minor, `fix`/`chore`/… → patch,
-`!`/`BREAKING CHANGE` → major; docs-only or non-conventional commits do not release),
-which then calls `release.yml` directly (tags pushed with the workflow token cannot
-trigger `on: push` — GitHub anti-recursion rule) to publish tarballs
-(linux amd64/arm64 + `init-named.sh` + `install.sh` + `update.sh` + checksums). Manual `v*` tags
-still work, and `release.yml` can also be dispatched by hand to (re)publish any tag.
+Release automation (CI gates, conventional-commit versioning, tarball + changelog
+publishing) and the full branch -> PR -> tag -> release workflow are documented in
+[`AGENTS.md`](AGENTS.md).
 
 ## License
 

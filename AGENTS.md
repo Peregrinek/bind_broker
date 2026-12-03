@@ -1,6 +1,6 @@
 # bind_broker — Agent 配置
 
-> **状态：设计阶段**。v0.0.1 范围冻结在 `DESIGN/DESIGN.md`；尚无实现代码。
+> **状态：已实现并发布**（当前 `v0.0.2`）。API 与安全面冻结在 `DESIGN/DESIGN.md`（v0.0.1 基线；补丁版本不改范围）。
 > 动代码前先读 DESIGN §3（API）与 §4（安全模型），二者是冻结面，改动需先改 DESIGN 并升版本。
 
 ## 定位
@@ -45,10 +45,44 @@
 - 文件写一律 temp+fsync+rename；保留 `.prev` 一代供回滚（DESIGN §5.3）。
 - exec rndc 一律带超时与输出截断（审计 `rndc_tail` ≤ 4KB）。
 - 提交门槛：`gofmt -l` 空 + `go vet ./...` + 交叉编译通过（仓库无测试文件，见“验证与调试”）。
-- CI/CD：`.github/workflows/ci.yml`（gofmt/vet/build/shellcheck）；`auto-tag.yml`
-  （push main → 按 conventional commits 推断 semver 自动打 tag）；`release.yml`
-  （`v*` tag → GitHub Release 发布 linux amd64/arm64 tar.gz + sha256 + 部署脚本）。
-  提交信息遵守 conventional commits，否则不触发发版。
+- CI/CD 与发布：见下方 **## CI/CD 与发布流程**（三个 workflow + 标准 PR/tag/release 流程）。
+  提交信息一律**英文** + conventional commits，否则不触发发版。
+
+## CI/CD 与发布流程
+
+三个 workflow 位于 `.github/workflows/`：
+
+- **`ci.yml`**（每次 push / PR）：`gofmt -l` 空 → `go vet ./...` → 交叉编译 linux
+  amd64+arm64（`-trimpath`）→ 扫描二进制无构建机 Windows 路径 → `bash -n` +
+  `shellcheck -S error`（`scripts/*.sh` `tools/*.sh`）→ `example.config.yaml` 可解析。任一红即失败。
+- **`auto-tag.yml`**（仅 push `main`）：按 conventional commits 从上一个 tag 推断下一个
+  semver 并打 tag（见「版本推断」）；HEAD 已被 release tag 指向则 no-op。用 `GITHUB_TOKEN`
+  推的 tag 不会再触发 `on: push`（GitHub 防递归），故它**直接 `workflow_call` 调 `release.yml`**。
+- **`release.yml`**（`v*` tag push / 被 auto-tag 调用 / 手动 dispatch）：过 gofmt+vet 门槛 →
+  交叉编译并打包 `bbkr-<ver>-linux-{amd64,arm64}.tar.gz`（内含 `bbkr` + `init-named.sh` +
+  `install.sh` + `update.sh`）+ `checksums.txt`（sha256）→ 建/更新 GitHub Release，
+  **body 内联「上一 tag→本 tag」的完整 commit changelog**（每条带 commit 链接，不是裸 compare 链接）。
+
+**版本推断（auto-tag.yml，取 `<last_tag>..HEAD` 的提交）**：`BREAKING CHANGE` 或类型带 `!`
+→ major；含 `feat:` → minor；含 `fix|perf|refactor|revert|chore|build|ci|docs|style|test:`
+→ patch；全是非约定提交 → 不发版。⚠️ **`feat:` 触发 minor（如 v0.1.0）；想发 patch（v0.0.x）
+只能用 `fix/chore/ci/docs/...`。**
+
+**标准贡献流程（每个改动都走这套）**：
+
+1. 从最新 `main` 切分支（如 `v0.0.2`、`fix/xxx`）。
+2. 本地过门槛：`gofmt -l` 空 + `go vet ./...` + 交叉编译 + `shellcheck -S error scripts/*.sh tools/*.sh`。
+3. **英文 conventional commit**：`<type>(<scope>): <祇使句主题>`（≤72 字符），body 讲动机/影响。
+4. push 分支 → `ci.yml` 在分支跑绿。
+5. 开 **PR → `main`**，PR 的 CI 绿后合并（squash 或 merge）。
+6. 合并后**删除分支**（远端 + 本地）。
+7. push 进 `main` 触发 `auto-tag.yml` → 打 tag → `release.yml` 发 Release。
+8. 校验 Release：两架构 tar.gz + checksums 齐、body 是内联 changelog。
+
+**重发/补发某版本**：删远端 tag `git push origin :refs/tags/vX.Y.Z` + 删对应 Release，
+再走上面流程；或手动 dispatch `release.yml` 指定 tag 补发。
+
+**提交信息、日志、CLI 输出一律英文**（见「语言规范」）；仓库/模块名 `bind_broker`，二进制 `bbkr`。
 
 ## 构建与开发（代码里程碑启用）
 

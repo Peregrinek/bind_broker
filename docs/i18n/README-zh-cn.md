@@ -32,7 +32,7 @@ token（明文只打印一次），最后输出待 pin 的 TLS 指纹。幂等�
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts/install.sh \
-  | sudo VERSION=v0.0.1 MGMT_CIDR=100.64.0.0/12 bash
+  | sudo VERSION=v0.0.2 MGMT_CIDR=100.64.0.0/12 bash
 # 仓库内用本地构建的二进制：
 sudo BBKR_BIN=./bin/bbkr bash scripts/install.sh
 ```
@@ -181,13 +181,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 ```
 
 务必带 `-trimpath`，避免构建机路径泄漏进运行时 panic 输出。
-CI（`.github/workflows/ci.yml`）强制 gofmt/vet/build 并扫描二进制中的 Windows 路径。
-发布全自动：push 到 `main` 后 `auto-tag.yml` 按 conventional commits 推断版本
-（`feat` → minor，`fix`/`chore`/… → patch，`!`/`BREAKING CHANGE` → major；纯文档或
-不符合约定的提交不发版），然后**直接调用** `release.yml` 发布 tarball
-（GITHUB_TOKEN 推的 tag 不会触发 `on: push` —— GitHub 防递归规则，故用
- workflow_call 串联）；产物：linux amd64/arm64 + `init-named.sh` + `install.sh` +
- `update.sh` + checksums。手动 `v*` tag 依旧有效；`release.yml` 也可手动 dispatch 补发任意 tag。
+发布自动化（CI 门槛、conventional-commit 版本推断、tarball + changelog 发布）与
+「分支 → PR → tag → release」整条流程见 [`AGENTS.md`](../../AGENTS.md)。
 
 ## 许可
 

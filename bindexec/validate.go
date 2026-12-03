@@ -18,6 +18,9 @@ func ValidateZoneName(zone string) error {
 		return fmt.Errorf("zone name exceeds 253 characters")
 	}
 	for _, label := range strings.Split(z, ".") {
+		if strings.Contains(label, "*") {
+			return fmt.Errorf("zone name %q: wildcard '*' is not allowed in a zone name", zone)
+		}
 		if err := validateLabel(label, false); err != nil {
 			return fmt.Errorf("zone name %q: %w", zone, err)
 		}

@@ -463,7 +463,7 @@ func (s *Server) hRecordsApply(ctx *hctx) resInfo {
 		return fail(ctx, e)
 	}
 	if len(body.Ops) == 0 {
-		return fail(ctx, ae(http.StatusBadRequest, "invalid_record", "ops must not be empty"))
+		return fail(ctx, ae(http.StatusBadRequest, "bad_request", "ops must not be empty"))
 	}
 	zone := ctx.zone
 	changed, serial, tail, e := s.mutateZone(zone, func(zf *bindexec.ZoneFile) (bool, error) {

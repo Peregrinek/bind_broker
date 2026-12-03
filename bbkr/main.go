@@ -34,7 +34,7 @@ import (
 )
 
 // Version is stamped via -ldflags at release time.
-var Version = "0.0.1-dev"
+var Version = "0.0.2-dev"
 
 const defaultConfigPath = "/etc/bbkr/config.yaml"
 
