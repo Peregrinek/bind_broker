@@ -102,7 +102,7 @@ adopt 是 API verb 而非子命令（§5.4），以保单写者/审计/幂等语
 | `POST /rzovr/v1/zones` | admin | `{name, soa?:{mname,rname,refresh,retry,expire,minimum}, ns?:[], default_ttl?, dnssec?:bool, records?:[]}` → 渲染初始文件 → `rndc addzone` → reload；已存在 409；`dnssec:true` 启用 inline 签名（§5.6）；创建前过**可加载性校验**（§5.2），不满足 400 `invalid_zone` |
 | `POST /rzovr/v1/zones/{zone}:adopt` | admin | 接管存量 zone：AXFR 读当前 → 渲染写文件 → 登记 managed（§5.4） |
 | `GET /rzovr/v1/zones/{zone}` | reader | zonestatus、served serial、managed、文件 mtime/sha256 |
-| `DELETE /rzovr/v1/zones/{zone}` | admin | `rndc delzone` + 删 managed file/journal；`?keep_file=true` 可选；非 managed 403 `not_managed`；named 侧已不存在 → 视为已删，仍清理文件/登记（幂等） |
+| `DELETE /rzovr/v1/zones/{zone}` | admin | `rndc delzone` + 删 managed file/journal；`?keep_file=true` 可选；非 managed 403 `not_managed`；named 侧已不存在 → 视为已删，仍清理文件/登记（幂等）；非 managed 但 `zones_dir` 仍存其 master 文件（上次 `keep_file` 遗留）→ 再次 DELETE 清除该文件（幂等），二者皆无才 403 |
 | `POST /rzovr/v1/zones/{zone}/reload` | admin | `rndc reload <zone>` |
 | `GET /rzovr/v1/zones/{zone}/records` | reader | 本地 AXFR → `[{name,type,ttl,rdata,priority?}]` 规范化 JSON；签名 zone 默认滤掉 DNSSEC 类型，`?signed=true` 保留（§5.6） |
 | `POST /rzovr/v1/zones/{zone}/records:apply` | admin | `{ops:[{op:"add"\|"del", name,type,ttl?,rdata,priority?}]}` 单事务原子应用 |
@@ -354,10 +354,12 @@ env 覆盖前缀 `BB_`（`BB_LISTEN`、`BB_LOGGING_LEVEL`…）；密钥类不�
 | rndc 超时/非零 | 变更回滚（§5.3），502 `rndc_failed` + 输出尾部 |
 | reload 后 served ≠ 意图 | 回滚 + 502 `drift_after_reload` |
 | 磁盘满/写失败 | 不留 temp 残片，500 `write_failed` |
-| AXFR 失败（dump/复核） | 502 `axfr_failed` |
+| AXFR 失败（named 有该 zone，dump/复核传输失败） | 502 `axfr_failed` |
+| dump/detail/dnssec 目标既非 managed 也未被 named 服务 | 404 `zone_not_found` |
 | 记录/name 校验失败 | 400 `invalid_record` / `invalid_zone`（字段级 message） |
 | zone 已存在（create） | 409 `zone_exists` |
 | 非 managed zone 的变更 | 403 `not_managed` |
+| DELETE 非 managed 但 `zones_dir` 有其 master 文件（keep_file 遗留） | 清除文件，视为已删（幂等，200） |
 | DNSSEC policy 不存在 / modzone 不可用 | 400 `invalid_dnssec_policy` / 501 `unsupported_verb` |
 | adopt：zone 不可 AXFR / 已是 managed | 502 `axfr_failed` / 409 `zone_exists` |
 | token scope/zone glob 不足 | 403 `forbidden` / `forbidden_zone` |

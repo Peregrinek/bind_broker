@@ -339,7 +339,17 @@ func (s *Server) hZoneGet(ctx *hctx) resInfo {
 func (s *Server) hZoneDelete(ctx *hctx) resInfo {
 	zone := ctx.zone
 	keepFile := ParseKeepFile(ctx.r)
-	if !s.reg.IsManaged(zone) {
+	cfg := s.Cfg()
+	path := cfg.ZoneFilePath(zone)
+	managed := s.reg.IsManaged(zone)
+	_, statErr := os.Stat(path)
+	leftover := statErr == nil
+	// Refuse only when there is nothing of ours to remove. A prior
+	// `?keep_file=true` delete keeps the master file but drops the registry
+	// entry; without this branch the zone could neither be re-created (409 file
+	// exists) nor deleted (403 not_managed). A follow-up DELETE must purge the
+	// leftover file (idempotent, DESIGN §3.2).
+	if !managed && !leftover {
 		return fail(ctx, ae(http.StatusForbidden, "not_managed",
 			fmt.Sprintf("zone %q is not managed by this broker", zone)))
 	}
@@ -350,13 +360,16 @@ func (s *Server) hZoneDelete(ctx *hctx) resInfo {
 	out, err := s.rndc.DelZone(zone)
 	if err != nil {
 		low := strings.ToLower(out + " " + err.Error())
-		if !strings.Contains(low, "not found") && !strings.Contains(low, "no matching zone") {
+		alreadyGone := strings.Contains(low, "not found") || strings.Contains(low, "no matching zone")
+		// A managed zone hitting a hard rndc error is fatal (502). For an
+		// unmanaged leftover-file cleanup, named is not expected to serve the
+		// zone, so any delzone outcome is best-effort and we still purge files.
+		if !alreadyGone && managed {
 			return failTail(ctx, http.StatusBadGateway, "rndc_failed", "delzone failed: "+err.Error(), bindexec.Tail(out))
 		}
 		// already gone from named — still purge files + registry (idempotent delete)
 	}
-	cfg := s.Cfg()
-	if err := bindexec.RemoveZoneFiles(cfg.ZoneFilePath(zone), keepFile); err != nil {
+	if err := bindexec.RemoveZoneFiles(path, keepFile); err != nil {
 		s.log.Error("remove zone files failed", "zone", zone, "error", err)
 	}
 	s.reg.Remove(zone)
@@ -402,6 +415,15 @@ func (s *Server) hZoneReload(ctx *hctx) resInfo {
 func (s *Server) hRecordsGet(ctx *hctx) resInfo {
 	zone := ctx.zone
 	signed := ctx.r.URL.Query().Get("signed") == "true"
+	// A zone that is neither managed nor served by named is "not found" (404),
+	// not an AXFR failure (502) — mirrors hZoneGet/hDNSSECGet. Foreign zones
+	// (served by named but unmanaged) stay readable via AXFR (§5.4).
+	if !s.reg.IsManaged(zone) {
+		if _, err := s.rndc.ShowZone(zone); err != nil {
+			return fail(ctx, ae(http.StatusNotFound, "zone_not_found",
+				fmt.Sprintf("zone %q is not served by this named", zone)))
+		}
+	}
 	dump, err := s.res.AXFR(zone, signed)
 	if err != nil {
 		return failTail(ctx, http.StatusBadGateway, "axfr_failed", err.Error(), "")

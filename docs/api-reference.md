@@ -195,7 +195,10 @@ managed zone 返回 registry + 文件 + 运行时信息；foreign zone（named �
 ### 6.5 `DELETE /rzovr/v1/zones/{zone}` — 删除（admin）
 
 `rndc delzone` + 删 master 文件 / `.prev` / journal + 注销 registry。
-查询参数 `?keep_file=true` 保留 master 文件。幂等：named 侧已不存在时视为已删，仍清理文件与登记。
+查询参数 `?keep_file=true` 保留 master 文件。幂等：named 侧已不存在时视为已删，仍清理文件与登记；
+若 zone 已非 managed 但 `zones_dir` 下仍存其 master 文件（上次 `?keep_file=true` 遗留），再次
+DELETE（不带 `keep_file`）会清除该文件并返回 200，以免遗留文件既不能重建（`409 zone_exists`）
+又不能删除。仅当既非 managed、`zones_dir` 下也无其文件时才返回 `403 not_managed`。
 
 ```json
 {"data":{"zone":"example.com.","deleted":true,"keep_file":false}}
@@ -233,6 +236,8 @@ managed zone 返回 registry + 文件 + 运行时信息；foreign zone（named �
 本地 AXFR → 规范化 JSON。查询参数 `signed=true` 保留 DNSSEC 类型
 （RRSIG/NSEC/NSEC3/NSEC3PARAM/DNSKEY/CDNSKEY/CDS/DS）；默认（未签名视图）滤除。
 foreign zone 也可读（要求 named 的 `allow-transfer` 放行 broker 查询源地址）。
+zone 既非 managed 也未被 named 服务 → `404 zone_not_found`（与 zone 详情/dnssec 端点一致）；
+named 有该 zone 但 AXFR 失败（如 `allow-transfer` 未放行）→ `502 axfr_failed`。
 
 ```json
 {"data":{"zone":"example.com.","soa_serial":2026120301,"signed_view":false,
