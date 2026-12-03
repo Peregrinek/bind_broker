@@ -1,4 +1,4 @@
-# bbkr API Reference — v0.0.1
+# bbkr API Reference — v0.0.2
 
 跑在每台 BIND 主机上的 zone 管理 broker。本文档描述其 HTTP API 的完整契约；
 设计背景与安全模型见 [`DESIGN/DESIGN.md`](../DESIGN/DESIGN.md)。
@@ -126,7 +126,7 @@ bbkr token list
 
 ```json
 {"code":0,"message":"ok","ts":"...","request_id":"...",
- "data":{"status":"ok","version":"0.0.1","uptime_s":123}}
+ "data":{"status":"ok","version":"0.0.2","uptime_s":123}}
 ```
 
 ### 6.2 `POST /rzovr/v1/zones` — 创建 zone（admin）
@@ -336,7 +336,7 @@ nsupdate 等价原子性：ops 在内存中按序应用 → 渲染 → 原子换
 ### 6.13 `GET /rzovr/v1/status` — 主机状态（reader）
 
 ```json
-{"data":{"broker_version":"0.0.1","uptime_s":3600,
+{"data":{"broker_version":"0.0.2","uptime_s":3600,
          "named_reachable":true,"degraded":false,
          "named_version":"BIND 9.20.30 …","rndc_status_tail":"…",
          "zones_managed":3,"zones_signed":1,"drift":[]}}
@@ -344,6 +344,11 @@ nsupdate 等价原子性：ops 在内存中按序应用 → 渲染 → 原子换
 
 `named_reachable:false` / `degraded:true` 表示 rndc 不可达；此时变更 verb 会以 `502` 失败。
 `drift` 列出 served serial 与文件不符的 managed zone。
+
+> `zones_managed` 以 broker registry 为准，是唯一权威计数。`rndc_status_tail` 里 named 自报的
+> `number of zones` 在「删除→重建同名 zone」后可能瞬时偏高 1（BIND NZD 会短暂保留一条
+> tombstone，下次 `delzone` 才清掉），属命名服务内部计数、不影响解析与 `zones_managed`，
+> 监控请勿直接拿它跟 `zones_managed` 做等值断言。
 
 ---
 
