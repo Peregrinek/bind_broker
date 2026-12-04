@@ -228,15 +228,20 @@ func CheckLoadable(zf *ZoneFile) error {
 		return fmt.Errorf("zone requires at least one NS record at the apex; " +
 			"pass ns/records at creation (BIND refuses to load zones without NS)")
 	}
+	origin := NormalizeZone(zf.Origin)
 	for _, r := range zf.Records {
 		if r.Type != "NS" {
 			continue
 		}
 		target := NormalizeZone(r.Rdata)
-		if !strings.HasSuffix(target, zf.Origin) {
+		// label-boundary aware in-bailiwick test: a bare HasSuffix would
+		// misread "genesis.ns.example.com." as inside "s.example.com."
+		// (the suffix crosses a label boundary), then demand glue for an
+		// out-of-zone NS and reject a perfectly loadable zone.
+		if target != origin && !strings.HasSuffix(target, "."+origin) {
 			continue // out-of-bailiwick NS needs no glue
 		}
-		rel, err := RelativeName(target, zf.Origin)
+		rel, err := RelativeName(target, origin)
 		if err != nil {
 			continue
 		}
