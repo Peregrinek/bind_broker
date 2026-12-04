@@ -622,6 +622,31 @@ var (
 	keyRe = regexp.MustCompile(`(?im)^key:\s*(\d+)\s*\(([^)]+)\),\s*(\w+)`)
 )
 
+// delegationRecords extracts the DNSSEC delegation records (DS/CDS/CDNSKEY/
+// DNSKEY) from a signed AXFR for the /dnssec responses.
+func delegationRecords(dump *bindexec.AXFRResult) []map[string]any {
+	recs := []map[string]any{}
+	for _, r := range dump.DNSSecRRs {
+		switch r.Type {
+		case "DS", "CDS", "CDNSKEY", "DNSKEY":
+			recs = append(recs, map[string]any{"name": r.Name, "type": r.Type, "ttl": r.TTL, "rdata": r.Rdata})
+		}
+	}
+	return recs
+}
+
+// attachDelegation best-effort adds the parent-delegation material (ds +
+// delegation_records + signed_serial) to resp from a signed AXFR. named may lag
+// a moment after enabling, so a missing/empty ds is not fatal: the controller
+// re-GETs /dnssec once signing settles.
+func (s *Server) attachDelegation(zone string, resp map[string]any) {
+	if dump, err := s.res.AXFR(zone, true); err == nil {
+		resp["delegation_records"] = delegationRecords(dump)
+		resp["ds"] = bindexec.DelegationDS(dump.DNSSecRRs)
+		resp["signed_serial"] = dump.Model.SOA.Serial
+	}
+}
+
 func (s *Server) hDNSSECGet(ctx *hctx) resInfo {
 	zone := ctx.zone
 	showOut, err := s.rndc.ShowZone(zone)
@@ -647,17 +672,7 @@ func (s *Server) hDNSSECGet(ctx *hctx) resInfo {
 		resp["keys"] = keys
 		resp["dnssec_status"] = bindexec.Tail(st)
 	}
-	if dump, err := s.res.AXFR(zone, true); err == nil {
-		ds := []map[string]any{}
-		for _, r := range dump.DNSSecRRs {
-			switch r.Type {
-			case "DS", "CDS", "CDNSKEY", "DNSKEY":
-				ds = append(ds, map[string]any{"name": r.Name, "type": r.Type, "ttl": r.TTL, "rdata": r.Rdata})
-			}
-		}
-		resp["delegation_records"] = ds
-		resp["signed_serial"] = dump.Model.SOA.Serial
-	}
+	s.attachDelegation(zone, resp)
 	if served, err := s.res.QuerySOASerial(zone); err == nil {
 		resp["served_serial"] = served
 	}
@@ -689,7 +704,11 @@ func (s *Server) hDNSSECSet(ctx *hctx) resInfo {
 	}
 	current := bindexec.StanzaHasDNSSEC(showOut)
 	if current == body.Enabled {
-		writeJSON(ctx.w, http.StatusOK, ctx.rid, map[string]any{"zone": zone, "enabled": current, "changed": false})
+		resp := map[string]any{"zone": zone, "enabled": current, "changed": false}
+		if body.Enabled {
+			s.attachDelegation(zone, resp)
+		}
+		writeJSON(ctx.w, http.StatusOK, ctx.rid, resp)
 		return resInfo{status: http.StatusOK}
 	}
 	cfg := s.Cfg()
@@ -722,7 +741,12 @@ func (s *Server) hDNSSECSet(ctx *hctx) resInfo {
 	}
 	z.DNSSEC = body.Enabled
 	s.reg.Add(z)
-	writeJSON(ctx.w, http.StatusOK, ctx.rid, map[string]any{"zone": zone, "enabled": body.Enabled, "changed": true})
+	resp := map[string]any{"zone": zone, "enabled": body.Enabled, "changed": true}
+	if body.Enabled {
+		// Surface the DS the controller must publish at the parent.
+		s.attachDelegation(zone, resp)
+	}
+	writeJSON(ctx.w, http.StatusOK, ctx.rid, resp)
 	return resInfo{status: http.StatusOK, changed: true}
 }
 

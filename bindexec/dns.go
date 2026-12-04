@@ -127,7 +127,12 @@ func (r *Resolver) AXFR(zone string, signed bool) (*AXFRResult, error) {
 			}
 			rec, err := rrToRecord(rr, zone)
 			if err != nil {
-				return nil, fmt.Errorf("AXFR %s: %w", zone, err)
+				// Skip record types the broker does not model instead of failing
+				// the whole transfer: inline-signed zones carry reserved/BIND-
+				// internal RRs (observed: TYPE65534) and foreign zones may carry
+				// exotic types. Managed data only ever uses modeled types, so
+				// skipping is safe for dumps, dnssec reads and adopt.
+				continue
 			}
 			res.Model.Records = append(res.Model.Records, *rec)
 		}

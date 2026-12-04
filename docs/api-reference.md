@@ -308,14 +308,17 @@ nsupdate 等价原子性：ops 在内存中按序应用 → 渲染 → 原子换
   "keys":[{"keytag":"33542","algorithm":"ECDSAP256SHA256","role":"CSK"}],
   "dnssec_status":"…rndc dnssec -status 输出尾部…",
   "signed_serial":2026120302,"served_serial":2026120302,
+  "ds":[{"name":"example.com.","keytag":33542,"algorithm":13,"digest_type":2,"digest":"64C9…"}],
   "delegation_records":[
-    {"name":"example.com.","type":"CDS","ttl":300,"rdata":"33542 13 2 …"},
-    {"name":"example.com.","type":"CDNSKEY","ttl":300,"rdata":"257 3 13 …"},
     {"name":"example.com.","type":"DNSKEY","ttl":300,"rdata":"257 3 13 …"}
   ]}}
 ```
 
-**DS 提交到父区是控制器的事**：broker 只负责暴露 CDS/CDNSKEY（或由此派生的 DS）。
+**DS 提交到父区是控制器的事**，broker 负责把要发布的 DS 算好放进 `ds[]`：优先取
+ zone 里的 CDS；BIND 内置 `default` 策略**不发布 CDS/CDNSKEY**（实测 9.20），此时由
+ KSK/CSK 的 DNSKEY 用 SHA-256 派生（等价于 `dnssec-dsfromkey`，无需手动建键）。
+ `ds[]` 的四个字段就是写到父区的 DS 记录（keytag / algorithm / digest_type / digest）；
+ `delegation_records[]` 是签名 AXFR 里的原始 DS/CDS/CDNSKEY/DNSKEY。
 
 ### 6.12 `POST /rzovr/v1/zones/{zone}/dnssec` — 切换签名（admin）
 
@@ -327,11 +330,16 @@ nsupdate 等价原子性：ops 在内存中按序应用 → 渲染 → 原子换
 运行时确认；失败自动回退原 stanza。密钥生成/轮换/CDS 发布全部由 named 的 `dnssec-policy` 负责。
 
 ```json
-{"data":{"zone":"example.com.","enabled":true,"changed":true}}
+{"data":{"zone":"example.com.","enabled":true,"changed":true,
+  "ds":[{"name":"example.com.","keytag":33542,"algorithm":13,"digest_type":2,"digest":"64C9…"}],
+  "delegation_records":[{"name":"example.com.","type":"DNSKEY","ttl":300,"rdata":"257 3 13 …"}],
+  "signed_serial":2026120302}}
 ```
 
-已处于目标状态 → `changed:false`。关闭签名后，既有 RRSIG 要等 TTL 过期才真正消失
-（响应语义是 accepted）。错误：`403 not_managed`、`501 unsupported_verb`、`502 rndc_failed`。
+启用成功后尽力附带 `ds` / `delegation_records` / `signed_serial`（named 刚签发时可能
+还没 ready，`ds` 为空时稍后 `GET …/dnssec` 复核）；已处于目标状态 → `changed:false`（若
+目标为启用仍回 `ds`）。关闭签名后，既有 RRSIG 要等 TTL 过期才真正消失（响应语义是
+accepted）。错误：`403 not_managed`、`501 unsupported_verb`、`502 rndc_failed`。
 
 ### 6.13 `GET /rzovr/v1/status` — 主机状态（reader）
 
@@ -349,6 +357,38 @@ nsupdate 等价原子性：ops 在内存中按序应用 → 渲染 → 原子换
 > `number of zones` 在「删除→重建同名 zone」后可能瞬时偏高 1（BIND NZD 会短暂保留一条
 > tombstone，下次 `delzone` 才清掉），属命名服务内部计数、不影响解析与 `zones_managed`，
 > 监控请勿直接拿它跟 `zones_managed` 做等值断言。
+
+### 6.14 `GET /rzovr/v1/logs/stream` — 实时日志流（admin，SSE）
+
+Server-Sent Events（`Content-Type: text/event-stream`）**长连接**，实时推送 daemon 的
+slog 日志（每条一个 `data:` JSON 行），用于远程调试——无需登录主机 `journalctl -f`。
+**仅 admin token** 可连；只推**实时**日志，不 replay 历史；客户端断开即结束。
+本端点**不用**统一响应信封（是流，不是单次 JSON）。
+
+响应头：`Content-Type: text/event-stream`、`Cache-Control: no-cache, no-transform`、
+`Connection: keep-alive`、`X-Accel-Buffering: no`（提示 nginx 等反代不要缓冲）。
+事件流形如：
+
+```
+retry: 5000
+: bbkr log stream connected (live tail; no history replay)
+
+data: {"time":"2026-12-04T05:40:00.123Z","level":"INFO","msg":"bbkr serving","listen":"127.0.0.1:9477"}
+
+data: {"time":"2026-12-04T05:40:03.901Z","level":"INFO","msg":"zone created","zone":"example.com."}
+```
+
+消费示例（`-N` 关闭 curl 缓冲）：
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" https://<host>/rzovr/v1/logs/stream
+```
+
+经反向代理时需 `proxy_buffering off` 且 `proxy_read_timeout` 足够长（否则空闲流会被代理
+按超时切断）；详见 [`reverse-proxy.md`](reverse-proxy.md)。无订阅者时该机制对 daemon
+零额外开销；慢消费者会**丢帧**而非阻塞日志主路。
+
+错误：`403 forbidden`（非 admin token）。
 
 ---
 

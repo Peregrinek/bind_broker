@@ -3,6 +3,7 @@ package bindexec
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/miekg/dns"
@@ -121,4 +122,72 @@ func rdataFromRRString(s string) string {
 		return strings.Join(fields[4:], " ")
 	}
 	return s
+}
+
+// DS is a DS record ready to publish in the parent zone to secure a delegation.
+type DS struct {
+	Name       string `json:"name"`
+	KeyTag     uint16 `json:"keytag"`
+	Algorithm  uint8  `json:"algorithm"`
+	DigestType uint8  `json:"digest_type"`
+	Digest     string `json:"digest"`
+}
+
+// DelegationDS derives the DS record(s) a controller must publish at the parent
+// from a signed zone's DNSSEC records (as returned by a signed AXFR). It prefers
+// any CDS the zone publishes (RFC 8078: CDS is exactly the DS the child wants in
+// the parent); otherwise it computes the DS from each SEP-flagged (KSK/CSK)
+// DNSKEY using SHA-256 (digest type 2), matching `dnssec-dsfromkey`'s default.
+// No manual key generation is involved: this works with the keys named
+// auto-generates under a dnssec-policy (DESIGN §5.6).
+func DelegationDS(rrs []Record) []DS {
+	out := []DS{}
+	seen := map[string]bool{}
+	add := func(d DS) {
+		k := fmt.Sprintf("%d/%d/%d/%s", d.KeyTag, d.Algorithm, d.DigestType, d.Digest)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, d)
+		}
+	}
+	// 1) prefer a published CDS (already the desired DS)
+	for _, r := range rrs {
+		if r.Type != "CDS" {
+			continue
+		}
+		f := strings.Fields(r.Rdata)
+		if len(f) < 4 {
+			continue
+		}
+		kt, e1 := strconv.ParseUint(f[0], 10, 16)
+		al, e2 := strconv.ParseUint(f[1], 10, 8)
+		dt, e3 := strconv.ParseUint(f[2], 10, 8)
+		if e1 != nil || e2 != nil || e3 != nil {
+			continue
+		}
+		add(DS{Name: r.Name, KeyTag: uint16(kt), Algorithm: uint8(al), DigestType: uint8(dt),
+			Digest: strings.ToUpper(strings.Join(f[3:], ""))})
+	}
+	if len(out) > 0 {
+		return out
+	}
+	// 2) otherwise derive from SEP-flagged (KSK/CSK) DNSKEYs; ZSKs get no DS
+	for _, r := range rrs {
+		if r.Type != "DNSKEY" {
+			continue
+		}
+		rr, err := dns.NewRR(fmt.Sprintf("%s %d IN DNSKEY %s", r.Name, r.TTL, r.Rdata))
+		if err != nil {
+			continue
+		}
+		k, ok := rr.(*dns.DNSKEY)
+		if !ok || k.Flags&0x1 == 0 { // 0x1 = SEP flag (KSK/CSK)
+			continue
+		}
+		if ds := k.ToDS(dns.SHA256); ds != nil {
+			add(DS{Name: r.Name, KeyTag: ds.KeyTag, Algorithm: ds.Algorithm,
+				DigestType: ds.DigestType, Digest: strings.ToUpper(ds.Digest)})
+		}
+	}
+	return out
 }

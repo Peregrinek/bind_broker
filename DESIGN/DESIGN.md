@@ -109,6 +109,7 @@ adopt 是 API verb 而非子命令（§5.4），以保单写者/审计/幂等语
 | `PUT /rzovr/v1/zones/{zone}/records` | admin | `{records:[…]}` desired-set：broker 与当前集合 diff 后原子应用；无差异 → `changed:false` |
 | `GET /rzovr/v1/zones/{zone}/dnssec` | reader | DNSSEC 状态：policy、keys、signed serial、DS/CDS/CDNSKEY（§5.6） |
 | `POST /rzovr/v1/zones/{zone}/dnssec` | admin | `{enabled:bool}` 切换 inline 签名（§5.6） |
+| `GET /rzovr/v1/logs/stream` | admin | SSE（`text/event-stream`）长连接，实时推送 daemon 的 slog 日志，供远程调试；仅推**实时**日志不 replay 历史，客户端断开即止（§8） |
 
 ### 3.3 记录事务语义（nsupdate 等价）
 
@@ -257,21 +258,25 @@ serial（9.20 实测）：因此 reload 后校验与 drift 判定对签名 zone 
 ### 5.6 DNSSEC（dnssec-policy + inline-signing）
 
 - **选型**：BIND 原生 `dnssec-policy` + inline-signing。broker 永远只写**未签名** master
-  file；named 维护签名副本并自动管密钥（生成/轮换/CDS/CDNSKEY 发布）。理由：零新增
+  file；named 维护签名副本并自动管密钥（生成/轮换；CDS/CDNSKEY 是否发布取决于策略，BIND 内置 `default` 不发布）。理由：零新增
   依赖；私钥永不离开 named；§5.3 原子写/回滚语义不变（回滚的仍是未签名文件，reload
   后 named 重签）。
 - **启用**：create zone 参数 `dnssec:true` → stanza 加 `dnssec-policy "<policy>";
-  inline-signing yes;`。policy 名来自 config（默认内置 `default`：ECDSA P-256 KSK+ZSK，
-  NSEC）。
+  inline-signing yes;`。policy 名来自 config（默认引用 BIND **内置** `default`；实测 9.20 为单 **CSK**
+  ECDSA P-256 + NSEC，且不发布 CDS/CDNSKEY。`default`/`insecure`/`none` 是内置名，
+  不可自定义同名策略；要改算法/NSEC3 就自建策略再改 config）。
 - **切换**：`POST …/dnssec {enabled}` 经 `rndc modzone` + **全量** `rndc reload`（9.20 实测：
   modzone 只改配置文本，zone 级 reload 不会应用 dnssec-policy/新 file 路径）；以
   `rndc zonestatus` 的 `secure:` 字段做运行时验证，失败自动回退原 stanza 并报 502。
   目标 named 不支持 modzone → 501 `unsupported_verb`。关闭需等既有签名过 TTL 才真正
   无签名，响应语义是 accepted。
-- **观测**：`GET …/dnssec` 回 policy 状态、keys（id/role/state/algorithm）、signed
-  serial、DS/CDS/CDNSKEY。**DS 提交父区是控制器的事**，broker 只负责暴露。
-- **dump**：签名 zone 的 AXFR 含 RRSIG/NSEC/DNSKEY；`GET …/records` 默认滤掉 DNSSEC
-  类型（未签名视图），`?signed=true` 原样保留。
+- **观测**：`GET …/dnssec`（及启用成功后的 `POST`）回 policy 状态、keys、signed serial、
+  `delegation_records`（原始 DS/CDS/CDNSKEY/DNSKEY）与 broker 派生的 `ds[]`（优先取 CDS，
+  无则由 KSK/CSK 的 DNSKEY 走 SHA-256 派生，等价 `dnssec-dsfromkey`，无需手动建键）。
+  **DS 提交父区是控制器的事**，broker 只负责算好并暴露。
+- **dump**：签名 zone 的 AXFR 含 RRSIG/NSEC/DNSKEY 及 BIND 内部保留类型（实测见
+  TYPE65534）；broker 只建模固定记录类型，AXFR 遇未建模/保留类型**跳过**而非整体失败。
+  `GET …/records` 默认滤掉 DNSSEC 类型（未签名视图），`?signed=true` 原样保留。
 - 密钥与签名副本在 named 私有目录（`key_directory`），在 broker 单写者边界之外（§4.4）。
 
 ### 5.7 主机初始化脚本（scripts/init-named.sh）
@@ -370,6 +375,9 @@ env 覆盖前缀 `BB_`（`BB_LISTEN`、`BB_LOGGING_LEVEL`…）；密钥类不�
 
 - `/health` 无鉴权 liveness；`GET /rzovr/v1/status` 含 named 可达性、managed 数、signed zone 数、drift 标记。
 - 结构化日志（slog，JSON）；审计独立文件（§4.3）。
+- 实时日志：`GET /rzovr/v1/logs/stream`（admin，SSE）把 daemon 的 slog 输出实时推给远程
+  调试端（无需登机 `journalctl -f`）；无订阅者时零额外开销，慢消费者丢帧不阻日志主路。
+  经反代时需 `proxy_buffering off` 与足够长的 read timeout（见 `docs/reverse-proxy.md`）。
 - Prometheus metrics = §10。
 
 ## 9. 验证与调试

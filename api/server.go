@@ -54,6 +54,8 @@ type Server struct {
 
 	boMu    sync.Mutex
 	backoff map[string]*backoffState
+
+	logbus *LogBus // live log fan-out for the SSE stream (may be nil)
 }
 
 type idemEntry struct {
@@ -76,6 +78,7 @@ type Deps struct {
 	Audit    *audit.Log
 	Registry *registry.Registry
 	Log      *slog.Logger
+	LogBus   *LogBus
 	Version  string
 }
 
@@ -86,6 +89,7 @@ func New(d Deps) *Server {
 		auditLog:  d.Audit,
 		reg:       d.Registry,
 		log:       d.Log,
+		logbus:    d.LogBus,
 		version:   d.Version,
 		started:   time.Now(),
 		zoneLocks: map[string]*sync.Mutex{},
@@ -233,6 +237,10 @@ func (c *captureWriter) Write(b []byte) (int, error) {
 	}
 	return c.ResponseWriter.Write(b)
 }
+
+// Unwrap lets http.ResponseController reach the real ResponseWriter for Flush
+// and SetWriteDeadline (needed by the long-lived SSE log stream).
+func (c *captureWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // handler context passed to every authenticated verb.
 type hctx struct {
@@ -386,6 +394,10 @@ func (s *Server) routeHandler(method, route, action string) handler {
 		if method == http.MethodGet {
 			return s.hStatus
 		}
+	case "/rzovr/v1/logs/stream":
+		if method == http.MethodGet {
+			return s.hLogStream
+		}
 	case "/rzovr/v1/zones":
 		switch method {
 		case http.MethodGet:
@@ -436,6 +448,8 @@ func parseRoute(p string) (route, zone, action string, ok bool) {
 		return "/rzovr/v1/status", "", "", true
 	case p == "zones":
 		return "/rzovr/v1/zones", "", "", true
+	case p == "logs/stream":
+		return "/rzovr/v1/logs/stream", "", "", true
 	}
 	if segs[0] != "zones" || len(segs) < 2 {
 		return "", "", "", false
