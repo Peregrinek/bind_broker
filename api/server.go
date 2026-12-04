@@ -384,6 +384,13 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	if mutating {
 		s.writeAudit(rid, tok, verb, zone, payloadHash, info.changed, result, info.tail, start)
 	}
+	// Full-fidelity breadcrumb for the SSE debug stream (Debug level: reaches the
+	// stream when a client is connected, and stderr only if logging.level=debug).
+	s.log.Debug("api request",
+		"request_id", rid, "method", r.Method, "path", r.URL.Path,
+		"status", info.status, "result", result, "zone", zone,
+		"token_id", tok.ID, "changed", info.changed,
+		"duration_ms", time.Since(start).Milliseconds())
 }
 
 type handler func(*hctx) resInfo

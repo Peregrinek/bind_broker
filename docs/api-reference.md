@@ -363,6 +363,10 @@ accepted）。错误：`403 not_managed`、`501 unsupported_verb`、`502 rndc_fa
 Server-Sent Events（`Content-Type: text/event-stream`）**长连接**，实时推送 daemon 的
 slog 日志（每条一个 `data:` JSON 行），用于远程调试——无需登录主机 `journalctl -f`。
 **仅 admin token** 可连；只推**实时**日志，不 replay 历史；客户端断开即结束。
+流里携带**全部级别**（debug 及以上）的日志，与 `logging.level`（stderr 阈值）**解耦**：
+即使 stderr 只记 info，连上流也能看到 debug——包括每个 API 请求的一行 debug
+breadcrumb（method / path / status / 耗时 / token id / zone）。无订阅者时，低于阈值的
+日志不会进入处理路径，零额外开销。
 本端点**不用**统一响应信封（是流，不是单次 JSON）。
 
 响应头：`Content-Type: text/event-stream`、`Cache-Control: no-cache, no-transform`、
