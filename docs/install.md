@@ -49,7 +49,7 @@ It installs bind9 if missing, then:
   `resolv.conf` at upstream resolvers (never at the local BIND — it is authoritative-only)
 - ensures `named.conf.options` has `allow-new-zones yes;`, `recursion no;`,
   `key-directory`, and a loopback-only rndc `controls` channel (+ `rndc.key`)
-- creates `zones_dir` (`/etc/bind/zones`, `root:bind` 2775), the system user `bbkr`
+- creates `zones_dir` (`/var/lib/bind/zones`, `root:bind` 2775), the system user `bbkr`
   (member of `bind`), `/etc/bbkr`, `/var/lib/bbkr` (0700) and `/var/log/bbkr` (0750)
 - generates `/etc/bbkr/config.yaml` with the detected `rndc` path — **an existing
   config is never overwritten**
@@ -85,7 +85,7 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/etc/bind/zones /var/lib/bbkr /var/log/bbkr
+ReadWritePaths=/var/lib/bind/zones /var/lib/bbkr /var/log/bbkr
 
 [Install]
 WantedBy=multi-user.target
