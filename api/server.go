@@ -435,11 +435,13 @@ func (s *Server) routeHandler(method, route, action string) handler {
 			return s.hRecordsPut
 		}
 	case "/rzovr/v1/zones/{zone}/dnssec":
-		switch method {
-		case http.MethodGet:
+		switch {
+		case method == http.MethodGet && action == "":
 			return s.hDNSSECGet
-		case http.MethodPost:
+		case method == http.MethodPost && action == "":
 			return s.hDNSSECSet
+		case method == http.MethodPost && action == "checkds":
+			return s.hDNSSECCheckDS
 		}
 	}
 	return nil
@@ -488,6 +490,9 @@ func parseRoute(p string) (route, zone, action string, ok bool) {
 		}
 		if strings.HasPrefix(segs[2], "records:") {
 			return "/rzovr/v1/zones/{zone}/records", zone, strings.TrimPrefix(segs[2], "records:"), true
+		}
+		if strings.HasPrefix(segs[2], "dnssec:") {
+			return "/rzovr/v1/zones/{zone}/dnssec", zone, strings.TrimPrefix(segs[2], "dnssec:"), true
 		}
 	}
 	return "", "", "", false

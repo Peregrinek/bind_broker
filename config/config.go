@@ -15,6 +15,7 @@ import (
 type Config struct {
 	Listen    string  `yaml:"listen"`
 	DnsAddr   string  `yaml:"dns_addr"`
+	Resolver  string  `yaml:"resolver"`
 	StoreDir  string  `yaml:"store_dir"`
 	LogDir    string  `yaml:"log_dir"`
 	ZonesDir  string  `yaml:"zones_dir"`
@@ -48,9 +49,10 @@ func Defaults() *Config {
 	return &Config{
 		Listen:   "127.0.0.1:9477",
 		DnsAddr:  "127.0.0.1:53",
+		Resolver: "system",
 		StoreDir: "/var/lib/bbkr",
 		LogDir:   "/var/log/bbkr",
-		ZonesDir: "/etc/bind/zones",
+		ZonesDir: "/var/lib/bind/zones",
 		MgmtCIDR: "",
 		Rndc:     Rndc{Path: "/usr/sbin/rndc", TimeoutS: 10},
 		DNSSEC:   DNSSEC{Policy: "default", KeyDirectory: "/var/lib/bind/keys"},
@@ -95,6 +97,7 @@ func applyEnv(cfg *Config) {
 	}
 	str("BB_LISTEN", &cfg.Listen)
 	str("BB_DNS_ADDR", &cfg.DnsAddr)
+	str("BB_RESOLVER", &cfg.Resolver)
 	str("BB_STORE_DIR", &cfg.StoreDir)
 	str("BB_LOG_DIR", &cfg.LogDir)
 	str("BB_ZONES_DIR", &cfg.ZonesDir)

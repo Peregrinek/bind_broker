@@ -55,6 +55,13 @@ func (r *Rndc) ShowZone(zone string) (string, error)     { return r.Run("showzon
 func (r *Rndc) ZoneStatus(zone string) (string, error)   { return r.Run("zonestatus", zone) }
 func (r *Rndc) DNSSECStatus(zone string) (string, error) { return r.Run("dnssec", "-status", zone) }
 
+// CheckDS marks the DS for the zone's current KSK/CSK as published (or
+// withdrawn) in named's dnssec-policy state machine: `rndc dnssec -checkds
+// <state> <zone>`. Requires the zone to have a dnssec-policy attached.
+func (r *Rndc) CheckDS(zone, state string) (string, error) {
+	return r.Run("dnssec", "-checkds", state, zone)
+}
+
 var (
 	// rndc showzone prints the clause on ONE line: zone "x" { type master; file "..."; ... };
 	fileRe    = regexp.MustCompile(`file\s+"([^"]+)"`)
