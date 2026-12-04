@@ -34,7 +34,7 @@ import (
 )
 
 // Version is stamped via -ldflags at release time.
-var Version = "0.0.2-dev"
+var Version = "0.1.0-dev"
 
 const defaultConfigPath = "/etc/bbkr/config.yaml"
 
@@ -92,6 +92,10 @@ func cmdServe(args []string) error {
 		return err
 	}
 	logger := newLogger(cfg.Logging.Level)
+	// Mirror live logs onto an in-process bus so the SSE debug stream
+	// (GET /rzovr/v1/logs/stream) can tail them in real time.
+	logBus := api.NewLogBus()
+	logger = slog.New(api.NewBusHandler(logger.Handler(), logBus))
 
 	if err := os.MkdirAll(cfg.StoreDir, 0700); err != nil {
 		return fmt.Errorf("store_dir: %w", err)
@@ -126,6 +130,7 @@ func cmdServe(args []string) error {
 		Audit:    auditLog,
 		Registry: reg,
 		Log:      logger,
+		LogBus:   logBus,
 		Version:  Version,
 	})
 
