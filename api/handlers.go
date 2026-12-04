@@ -121,9 +121,17 @@ func (s *Server) mutateZone(zone string, mutate func(*bindexec.ZoneFile) (bool, 
 // waitSerial verifies the served serial after a reload. Inline-signed zones
 // get ">=" semantics: named maintains the signed-version serial ahead of the
 // unsigned file serial (DESIGN §5.5).
+// dnssecSettleTimeout bounds how long we wait for named to bring up or tear
+// down inline signing. First-time key generation + signing + a full reload on a
+// cold host measurably exceeds the few seconds an unsigned change takes (5s was
+// too tight and caused false 502s in production), so give it room.
+const dnssecSettleTimeout = 30 * time.Second
+
 func (s *Server) waitSerial(zone string, serial uint32, signed bool) error {
 	if signed {
-		return s.res.WaitForSerialAtLeast(zone, serial, 5*time.Second)
+		// signed zones need longer: named must generate keys and sign before the
+		// served serial settles (see dnssecSettleTimeout).
+		return s.res.WaitForSerialAtLeast(zone, serial, dnssecSettleTimeout)
 	}
 	return s.res.WaitForSerial(zone, serial, 5*time.Second)
 }
@@ -734,7 +742,7 @@ func (s *Server) hDNSSECSet(ctx *hctx) resInfo {
 	// runtime-level verification: the secure flag flips right after the reload
 	if _, done := s.waitZoneStatus(zone, func(st string) bool {
 		return bindexec.ZoneStatusSecure(st) == body.Enabled
-	}, 5*time.Second); !done {
+	}, dnssecSettleTimeout); !done {
 		s.revertStanza(showOut)
 		return fail(ctx, ae(http.StatusBadGateway, "rndc_failed",
 			"DNSSEC toggle did not take effect after full reload"))

@@ -83,7 +83,14 @@ func NewBusHandler(inner slog.Handler, bus *LogBus) slog.Handler {
 }
 
 func (h *busHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	return h.inner.Enabled(ctx, level)
+	// Configured-level+ records always pass (they go to stderr). Below that
+	// (e.g. debug while logging.level=info) pass too whenever a stream client is
+	// connected, so the debug stream carries ALL logs regardless of the stderr
+	// threshold. With no subscriber, sub-threshold records are dropped cheaply.
+	if h.inner.Enabled(ctx, level) {
+		return true
+	}
+	return h.bus != nil && h.bus.HasSubs()
 }
 
 func (h *busHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
@@ -98,7 +105,9 @@ func (h *busHandler) WithGroup(name string) slog.Handler {
 }
 
 func (h *busHandler) Handle(ctx context.Context, r slog.Record) error {
-	err := h.inner.Handle(ctx, r) // normal logging first; never block on the bus
+	// Publish every level to subscribers first: the stream is a full debug tail.
+	// Publishing is non-blocking (slow consumers drop events), so it never stalls
+	// the daemon's own logging path.
 	if h.bus != nil && h.bus.HasSubs() {
 		m := make(map[string]any, 4+len(h.pre))
 		m["time"] = r.Time.UTC().Format(time.RFC3339Nano)
@@ -115,7 +124,11 @@ func (h *busHandler) Handle(ctx context.Context, r slog.Record) error {
 			h.bus.Publish(b)
 		}
 	}
-	return err
+	// stderr only at/above the configured level.
+	if h.inner.Enabled(ctx, r.Level) {
+		return h.inner.Handle(ctx, r)
+	}
+	return nil
 }
 
 // hLogStream serves GET /rzovr/v1/logs/stream: a Server-Sent Events feed of
