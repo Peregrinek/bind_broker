@@ -84,6 +84,11 @@ req POST /rzovr/v1/zones "$TOKEN" '{"name":"e2e.example.com"}'
 expect "duplicate create" 409 zone_exists
 req POST /rzovr/v1/zones "$TOKEN" '{"name":"*.bad.example.com"}'
 expect "wildcard zone create" 400 invalid_zone
+# regression: an out-of-bailiwick NS whose FQDN string-ends with the zone name
+# ("genesis.ns.example.com." ends in "s.example.com." across a label boundary)
+# must not be misread as in-bailiwick and rejected for missing glue
+req POST /rzovr/v1/zones "$TOKEN" '{"name":"s.example.com","default_ttl":300,"ns":["genesis.ns.example.com."]}'
+expect "false-suffix out-of-bailiwick NS accepted" 201
 req GET /rzovr/v1/zones/e2e.example.com "$TOKEN"; expect "zone detail" 200
 [ -n "$(jget data.file_sha256)" ] && ok "zone file sha256 present" || bad "no file_sha256"
 
@@ -231,6 +236,7 @@ digq sec.example.com SOA | grep -qE "status: (REFUSED|SERVFAIL|NXDOMAIN)" && ok 
 req DELETE "/rzovr/v1/zones/foreign.example.com?keep_file=true" "$TOKEN"; expect "delete keep_file" 200
 [ -f "$ZONES_DIR/foreign.example.com.db" ] && ok "keep_file kept the file" || bad "keep_file removed the file"
 rm -f "$ZONES_DIR/foreign.example.com.db"*
+req DELETE "/rzovr/v1/zones/s.example.com" "$TOKEN"; expect "delete false-suffix zone" 200
 req DELETE "/rzovr/v1/zones/e2e.example.com" "$TOKEN"; expect "delete e2e zone" 200
 
 echo "== audit =="
