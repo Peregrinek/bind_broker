@@ -31,6 +31,11 @@ bbkr 默认在管理网/回环上以**自签证书**直接提供 HTTPS，客户�
    （`:reload` / `:adopt` / `records:apply`），是合法 URI 字符，各代理前缀匹配均正常。
 7. **代理侧用受信任 CA 证书**（Let's Encrypt 等）。此时客户端信任的是**代理的 CA 链**，
    不再 pin bbkr 指纹——信任边界从 bbkr 移到了代理。
+8. **SSE 日志流 `/rzovr/v1/logs/stream`（v0.0.3+）不缓冲、不被超时切断。**
+   需 `proxy_buffering off`（上面 nginx 的 `/rzovr/` 段已含；bbkr 也会回
+   `X-Accel-Buffering: no`），且 `proxy_read_timeout` 要大于心跳间隔。bbkr 每 **15s**
+   发一次 SSE 心跳注释（`: ping`），所以默认 60s 读超时足够；若把它调到 < 15s
+   会误切空闲流。Caddy/Apache/Traefik 同理：关缓冲 + read/idle timeout > 15s。
 
 ---
 
