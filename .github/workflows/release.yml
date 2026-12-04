@@ -62,7 +62,8 @@ jobs:
             cp scripts/init-named.sh "$stage/init-named.sh"
             cp scripts/install.sh "$stage/install.sh"
             cp scripts/update.sh "$stage/update.sh"
-            chmod 0755 "$stage/bbkr" "$stage/init-named.sh" "$stage/install.sh" "$stage/update.sh"
+            cp scripts/uninstall.sh "$stage/uninstall.sh"
+            chmod 0755 "$stage/bbkr" "$stage/init-named.sh" "$stage/install.sh" "$stage/update.sh" "$stage/uninstall.sh"
             tar -C dist -czf "dist/bbkr-${version}-linux-${arch}.tar.gz" "$(basename "$stage")"
             rm -rf "$stage"
           done
