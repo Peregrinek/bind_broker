@@ -97,8 +97,8 @@ Flags for a deeper teardown:
 
 | Flag | Effect |
 |---|---|
-| `--with-zones` | `rndc delzone` + delete broker-managed zone files in `zones_dir` (and their `.prev`/`.jnl`/`.jbk`/`.signed` siblings) |
-| `--with-named` | undo init-named.sh host changes (systemd-resolved stub drop-in, bbkr's `bind`-group membership); **prints** the `named.conf.options` lines it added for manual review — named.conf is never auto-edited |
+| `--with-zones` | `rndc delzone` + delete broker-managed zone files in `zones_dir` (and their `.prev`/`.jnl`/`.jbk`/`.signed` siblings) + the zones' DNSSEC keys (`K<zone>.+*`) under `key_directory` — after removing a signed+delegated zone, remove its DS at the parent too |
+| `--with-named` | undo init-named.sh host changes (systemd-resolved stub drop-in, bbkr's `bind`-group membership); **prints** the `named.conf.options` lines it added for manual review — named.conf is never auto-edited. Does **not** remove the bind9 package or any zone data |
 | `--purge` | also delete `/etc/bbkr`, `store_dir` (cert/key/tokens/state) and `log_dir` (audit) |
 | `--keep-user` | keep the `bbkr` system user |
 | `-y` / `--dry-run` | skip confirmation / preview only |
