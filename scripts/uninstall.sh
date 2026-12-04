@@ -11,10 +11,14 @@
 #
 # Options:
 #   --with-zones   rndc delzone + delete broker-managed zone files under zones_dir
-#                  (also removes their .prev/.jnl/.jbk/.signed siblings)
+#                  (also removes their .prev/.jnl/.jbk/.signed siblings) AND the
+#                  zone's DNSSEC keys (K<zone>.+*) under key_directory — after
+#                  removing a signed+delegated zone, its DS at the parent must be
+#                  removed too, or a later re-create with a fresh key goes BOGUS
 #   --with-named   undo the host changes init-named.sh made that are safe to
 #                  reverse: the systemd-resolved stub drop-in and bbkr's 'bind'
-#                  group membership. It also PRINTS the named.conf.options lines
+#                  group membership. It does NOT remove the bind9 package or any
+#                  zone data. It also PRINTS the named.conf.options lines
 #                  init-named added so you can revert them by hand — this script
 #                  never auto-edits named.conf.
 #   --purge        also delete /etc/bbkr (config), store_dir (cert/key/tokens/
@@ -45,8 +49,11 @@ usage() {
 usage: sudo bash uninstall.sh [options]
 
   --with-zones   rndc delzone + delete broker-managed zone files in zones_dir
+                 + the zones' DNSSEC keys in key_directory (remove their DS at
+                 the parent too)
   --with-named   undo init-named.sh host changes (resolved stub drop-in, bbkr's
-                 bind-group membership); prints named.conf bits for manual review
+                 bind-group membership); prints named.conf bits for manual
+                 review; does NOT remove the bind9 package or zone data
   --purge        also delete /etc/bbkr, store_dir and log_dir
   --keep-user    keep the 'bbkr' system user (default: remove it)
   --dry-run      print actions, change nothing
@@ -96,7 +103,9 @@ fi
 # read paths from config.yaml (fall back to defaults when absent/unparsable)
 cfg() { sed -n "s/^[[:space:]]*$1:[[:space:]]*\"\(.*\)\".*/\1/p" "$CONFIG" 2>/dev/null | head -1; }
 ZONES_DIR="$(cfg zones_dir)"
-ZONES_DIR="${ZONES_DIR:-/etc/bind/zones}"
+ZONES_DIR="${ZONES_DIR:-/var/lib/bind/zones}"
+KEY_DIR="$(cfg key_directory)"
+KEY_DIR="${KEY_DIR:-/var/lib/bind/keys}"
 STORE_DIR="$(cfg store_dir)"
 STORE_DIR="${STORE_DIR:-/var/lib/bbkr}"
 LOG_DIR="$(cfg log_dir)"
@@ -109,7 +118,7 @@ if [ "$DRY" != 1 ] && [ "$YES" != 1 ]; then
 	echo "  - stop + disable bbkr.service, remove $UNIT_PATH"
 	echo "  - remove $BIN_PATH (+ ${BIN_PATH}.prev)"
 	[ "$KEEP_USER" = 1 ] || echo "  - remove the 'bbkr' system user"
-	[ "$WITH_ZONES" = 1 ] && echo "  - WITH-ZONES: rndc delzone + delete zone files under $ZONES_DIR"
+	[ "$WITH_ZONES" = 1 ] && echo "  - WITH-ZONES: rndc delzone + delete zone files under $ZONES_DIR + DNSSEC keys under $KEY_DIR (DS at parent must be removed too)"
 	[ "$WITH_NAMED" = 1 ] && echo "  - WITH-NAMED: remove resolved drop-in + bbkr's bind-group membership"
 	[ "$PURGE" = 1 ] && echo "  - PURGE: delete /etc/bbkr, $STORE_DIR, $LOG_DIR"
 	printf "Continue? [y/N] "
@@ -149,6 +158,10 @@ if [ "$WITH_ZONES" = 1 ] && [ -d "$ZONES_DIR" ]; then
 		log "delzone $z (best effort)"
 		run "$RNDC" delzone "$z" || true
 		run rm -f "$f" "$f.prev" "$f.jnl" "$f.jbk" "$f.signed" "$f.signed.jnl"
+		if [ -d "$KEY_DIR" ]; then
+			log "removing DNSSEC keys for $z in $KEY_DIR"
+			run find "$KEY_DIR" -maxdepth 1 -name "K${z}.+*" -exec rm -f {} +
+		fi
 	done
 	shopt -u nullglob
 fi

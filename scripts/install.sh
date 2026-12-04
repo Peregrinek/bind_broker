@@ -15,9 +15,11 @@
 #   BBKR_BIN    path to a local linux bbkr binary (skips the release download)
 #   VERSION     release tag to download, e.g. v0.0.1 (default: latest release)
 #   REF         git ref for raw.githubusercontent fetches (default: main)
-#   LISTEN / MGMT_CIDR / DNS_ADDR / ZONES_DIR / STORE_DIR / LOG_DIR / UPSTREAM_DNS
-#               forwarded to init-named.sh (set them before sudo, e.g.
-#               `sudo MGMT_CIDR=100.64.0.0/12 bash install.sh`)
+#   LISTEN / MGMT_CIDR / DNS_ADDR / ZONES_DIR / STORE_DIR / LOG_DIR / UPSTREAM_DNS /
+#   BIND_REPAIR   forwarded to init-named.sh (set them before sudo, e.g.
+#               `sudo MGMT_CIDR=100.64.0.0/12 bash install.sh`). BIND_REPAIR
+#               (auto|backup|discard|abort) controls recovery when the host's
+#               bind9 dpkg state is broken; see init-named.sh header.
 set -euo pipefail
 
 REPO="Peregrinek/bind_broker"

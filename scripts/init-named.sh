@@ -5,12 +5,16 @@
 # /etc/bbkr/config.yaml (reports drift instead).
 #
 # Environment overrides:
-#   ZONES_DIR     default /etc/bind/zones
+#   ZONES_DIR     default /var/lib/bind/zones
 #   STORE_DIR     default /var/lib/bbkr
 #   LOG_DIR       default /var/log/bbkr
 #   LISTEN        default 127.0.0.1:9477
 #   MGMT_CIDR     default empty; when set, also used for optional ufw rules
 #   UPSTREAM_DNS  default "1.1.1.1 9.9.9.9" (host resolv.conf, never local BIND)
+#   BIND_REPAIR   what to do with a leftover /etc/bind when the bind9 dpkg state
+#                 is broken (half-configured / conffiles missing): auto (default,
+#                 back up then purge+reinstall; refuse if /etc/bind exists with no
+#                 bind9 package at all), backup, discard, abort
 set -euo pipefail
 
 ZONES_DIR="${ZONES_DIR:-/var/lib/bind/zones}"
@@ -28,16 +32,80 @@ die() { echo "[init-named] ERROR: $*" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || die "must run as root"
 
+# ------------------------------------------------- 0. bind9 state pre-check
+# Broken leftovers silently kill `apt-get install bind9`: with a half-configured
+# dpkg state the postinst fails on missing conffiles (and `--reinstall` never
+# re-unpacks them — it only re-runs configure), while a leftover /etc/bind with
+# no bind9 package makes dpkg keep stale modified conffiles on a fresh install.
+# Detect both and repair via purge + reinstall, backing up or discarding the old
+# /etc/bind first (BIND_REPAIR, see header). A healthy host's existing named
+# configuration is never touched.
+BIND_REPAIR="${BIND_REPAIR:-auto}"
+case "$BIND_REPAIR" in
+	auto | backup | discard | abort) ;;
+	*) die "invalid BIND_REPAIR=$BIND_REPAIR (want: auto|backup|discard|abort)" ;;
+esac
+
+bind9_state=$(dpkg-query -W -f='${Status}' bind9 2>/dev/null | awk '{print $NF}') || bind9_state=""
+etc_bind_leftover=0
+if [ -d /etc/bind ] && [ -n "$(ls -A /etc/bind 2>/dev/null)" ]; then etc_bind_leftover=1; fi
+
+repair_needed=0
+case "$bind9_state" in
+	installed)
+		if [ ! -f /etc/bind/named.conf ]; then
+			log "bind9 is marked installed but /etc/bind/named.conf is missing (broken host state)"
+			repair_needed=1
+		fi
+		;;
+	"" | config-files)
+		if [ "$etc_bind_leftover" = 1 ]; then
+			if [ "$BIND_REPAIR" = auto ]; then
+				die "/etc/bind has content but bind9 is not installed (dpkg state: '${bind9_state:-none}'); it may belong to a source-built BIND. Re-run with BIND_REPAIR=backup (keep a copy under /etc/bind.bak.<ts>) or BIND_REPAIR=discard to let this script take over."
+			fi
+			log "leftover /etc/bind without an installed bind9 package (state: '${bind9_state:-none}')"
+			repair_needed=1
+		fi
+		;;
+	*) # unpacked / half-installed / half-configured / triggers-* ...
+		log "bind9 dpkg state is '$bind9_state' (broken)"
+		repair_needed=1
+		;;
+esac
+
+if [ "$repair_needed" = 1 ]; then
+	if [ "$BIND_REPAIR" = abort ]; then
+		die "BIND_REPAIR=abort: refusing to repair broken bind9 state (dpkg: '${bind9_state:-none}'). Manual fix: apt-get purge -y bind9 && apt-get install -y bind9"
+	fi
+	repair_mode="$BIND_REPAIR"
+	[ "$repair_mode" = auto ] && repair_mode=backup
+	if [ "$etc_bind_leftover" = 1 ]; then
+		if [ "$repair_mode" = discard ]; then
+			log "discarding /etc/bind (BIND_REPAIR=discard)"
+			rm -rf /etc/bind
+		else
+			BIND_BAK="/etc/bind.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+			log "backing up /etc/bind -> $BIND_BAK"
+			mv /etc/bind "$BIND_BAK"
+		fi
+	fi
+	log "purging broken bind9 package state (will reinstall)"
+	apt-get purge -y -qq bind9 >/dev/null 2>&1 || dpkg --purge --force-all bind9 >/dev/null 2>&1 || true
+fi
+
 # ---------------------------------------------------------------- 1. install
 if ! command -v named >/dev/null 2>&1; then
 	command -v apt-get >/dev/null 2>&1 || die "bind9 not installed and no apt-get (RHEL support is v0.1)"
 	log "installing bind9"
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
-	apt-get install -y -qq bind9 bind9utils dnsutils
+	apt-get install -y -qq bind9 bind9utils dnsutils \
+		|| die "apt-get install bind9 failed (see dpkg output above)"
 else
 	log "bind9 already installed: $(command -v named)"
 fi
+[ -f /etc/bind/named.conf ] \
+	|| die "/etc/bind/named.conf missing after install — broken host state; check 'dpkg -s bind9' and 'ls -la /etc/bind'"
 
 NAMED_BIN="$(command -v named)"
 RNDC_BIN="$(command -v rndc)"

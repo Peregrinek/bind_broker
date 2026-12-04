@@ -38,11 +38,18 @@ curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts
 
 It installs bind9 if missing, then:
 
+- pre-checks the bind9 host state: if the dpkg state is broken (half-configured,
+  or `/etc/bind/named.conf` missing), it repairs via purge + reinstall, first
+  moving the old `/etc/bind` aside to `/etc/bind.bak.<utc-ts>`. Control with
+  `BIND_REPAIR=auto|backup|discard|abort` — `auto` (default) backs up and repairs
+  a broken package, but refuses to touch a leftover `/etc/bind` that belongs to
+  *no* bind9 package (it may be a source-built BIND's home); a healthy host's
+  existing named configuration is never touched
 - disables the systemd-resolved stub if it squats port 53, and points the host's
   `resolv.conf` at upstream resolvers (never at the local BIND — it is authoritative-only)
 - ensures `named.conf.options` has `allow-new-zones yes;`, `recursion no;`,
   `key-directory`, and a loopback-only rndc `controls` channel (+ `rndc.key`)
-- creates `zones_dir` (`/etc/bind/zones`, `root:bind` 2775), the system user `bbkr`
+- creates `zones_dir` (`/var/lib/bind/zones`, `root:bind` 2775), the system user `bbkr`
   (member of `bind`), `/etc/bbkr`, `/var/lib/bbkr` (0700) and `/var/log/bbkr` (0750)
 - generates `/etc/bbkr/config.yaml` with the detected `rndc` path — **an existing
   config is never overwritten**
@@ -50,7 +57,8 @@ It installs bind9 if missing, then:
   (53 open, 9477 management network only, 953 denied externally)
 - verifies with `named-checkconf`, `rndc status` and a local `dig`
 
-Useful overrides: `MGMT_CIDR=100.64.0.0/12 LISTEN=100.64.0.1:9477 sudo -E bash init-named.sh`.
+Useful overrides: `MGMT_CIDR=100.64.0.0/12 LISTEN=100.64.0.1:9477 sudo -E bash init-named.sh`
+(or `sudo BIND_REPAIR=discard bash init-named.sh` when repairing a broken bind9 host).
 
 ## 2. Install the binary and the systemd unit
 
@@ -77,7 +85,7 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/etc/bind/zones /var/lib/bbkr /var/log/bbkr
+ReadWritePaths=/var/lib/bind/zones /var/lib/bbkr /var/log/bbkr
 
 [Install]
 WantedBy=multi-user.target

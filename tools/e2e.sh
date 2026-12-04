@@ -6,12 +6,12 @@
 #   BASE      default https://127.0.0.1:9477
 #   TOKEN     admin token plaintext (required)
 #   DNS       local named query address for dig checks (default 172.17.0.1)
-#   ZONES_DIR default /etc/bind/zones
+#   ZONES_DIR default /var/lib/bind/zones
 set -uo pipefail
 
 BASE="${BASE:-https://127.0.0.1:9477}"
 DNS="${DNS:-172.17.0.1}"
-ZONES_DIR="${ZONES_DIR:-/etc/bind/zones}"
+ZONES_DIR="${ZONES_DIR:-/var/lib/bind/zones}"
 : "${TOKEN:?set TOKEN to an admin token}"
 
 PASS=0 FAIL=0
