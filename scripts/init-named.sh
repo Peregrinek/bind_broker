@@ -13,7 +13,7 @@
 #   UPSTREAM_DNS  default "1.1.1.1 9.9.9.9" (host resolv.conf, never local BIND)
 set -euo pipefail
 
-ZONES_DIR="${ZONES_DIR:-/etc/bind/zones}"
+ZONES_DIR="${ZONES_DIR:-/var/lib/bind/zones}"
 STORE_DIR="${STORE_DIR:-/var/lib/bbkr}"
 LOG_DIR="${LOG_DIR:-/var/log/bbkr}"
 LISTEN="${LISTEN:-127.0.0.1:9477}"
@@ -140,6 +140,7 @@ else
 	cat > "$BBKR_CONF" <<EOF
 listen: "$LISTEN"
 dns_addr: "$DNS_ADDR"
+resolver: "system"
 store_dir: "$STORE_DIR"
 log_dir: "$LOG_DIR"
 zones_dir: "$ZONES_DIR"

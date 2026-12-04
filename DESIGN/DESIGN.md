@@ -109,6 +109,7 @@ adopt 是 API verb 而非子命令（§5.4），以保单写者/审计/幂等语
 | `PUT /rzovr/v1/zones/{zone}/records` | admin | `{records:[…]}` desired-set：broker 与当前集合 diff 后原子应用；无差异 → `changed:false` |
 | `GET /rzovr/v1/zones/{zone}/dnssec` | reader | DNSSEC 状态：policy、keys、signed serial、DS/CDS/CDNSKEY（§5.6） |
 | `POST /rzovr/v1/zones/{zone}/dnssec` | admin | `{enabled:bool}` 切换 inline 签名（§5.6） |
+| `POST /rzovr/v1/zones/{zone}/dnssec:checkds` | admin | 向全局 `resolver` 核对父区实际发布的 DS，与本 zone 派生的 DS 匹配才 `rndc dnssec -checkds published`（§5.6） |
 | `GET /rzovr/v1/logs/stream` | admin | SSE（`text/event-stream`）长连接，实时推送 daemon 的 slog 日志，供远程调试；仅推**实时**日志不 replay 历史，客户端断开即止（§8） |
 
 ### 3.3 记录事务语义（nsupdate 等价）
@@ -274,6 +275,15 @@ serial（9.20 实测）：因此 reload 后校验与 drift 判定对签名 zone 
   `delegation_records`（原始 DS/CDS/CDNSKEY/DNSKEY）与 broker 派生的 `ds[]`（优先取 CDS，
   无则由 KSK/CSK 的 DNSKEY 走 SHA-256 派生，等价 `dnssec-dsfromkey`，无需手动建键）。
   **DS 提交父区是控制器的事**，broker 只负责算好并暴露。
+- **父区 DS 核对（checkds）**：`POST …/dnssec:checkds` 先向全局 `resolver`
+  （上游递归解析器）查父区**实际发布**的 DS，与本 zone 派生的 `ds` 逐条比对；**匹配才**
+  执行 `rndc dnssec -checkds <state> <zone>`（默认 published）推进 policy 状态机
+  （ds: hidden→published）；不匹配则不改 named 状态，只回 `matched:false` + expected/observed。
+- **前提（重要）**：inline-signing 要 named 能**写** `zones_dir`（生成 `.signed.jnl`/`.jbk`/
+  临时 dump）。Ubuntu 的 AppArmor `usr.sbin.named` profile 是 `/etc/bind/** r`（只读）、
+  `/var/lib/bind/** rw`，故 `zones_dir` 默认 `/var/lib/bind/zones`；若放在 `/etc/bind` 下，
+  未签名 zone 能读但一开 DNSSEC 就 `permission denied`（`secure:` 永远 no）。create 带
+  `dnssec:true` 与 `POST …/dnssec` 都会等 `secure:yes`，不达则 502 并回滚/清理（不假成功）。
 - **dump**：签名 zone 的 AXFR 含 RRSIG/NSEC/DNSKEY 及 BIND 内部保留类型（实测见
   TYPE65534）；broker 只建模固定记录类型，AXFR 遇未建模/保留类型**跳过**而非整体失败。
   `GET …/records` 默认滤掉 DNSSEC 类型（未签名视图），`?signed=true` 原样保留。
@@ -306,9 +316,13 @@ serial（9.20 实测）：因此 reload 后校验与 drift 判定对签名 zone 
 listen: "127.0.0.1:9477"          # 异机被管：改本机管理网地址
 dns_addr: "127.0.0.1:53"          # 本机 named 查询地址（SOA 复核 + AXFR）；
                                   # loopback:53 不可用的环境（如 WSL mirrored）改实地址
+resolver: "system"                # broker 自身出站查询的上游解析器（checkds 核对父区 DS）；
+                                  # "system" = 用 /etc/resolv.conf，或填 "host:port"
 store_dir: "/var/lib/bbkr"        # broker 自有数据，布局见下（§4.4）
 log_dir: "/var/log/bbkr"          # 日志（audit.jsonl）；slog 走 stdout/journal
-zones_dir: "/etc/bind/zones"
+zones_dir: "/var/lib/bind/zones"   # 必须在 named 可写处：Ubuntu AppArmor 令 /etc/bind
+                                  # 对 named 只读，而 inline-signing 要在此写
+                                  # .signed.jnl/.jbk，故默认放 /var/lib/bind 下
 mgmt_cidr: "100.64.0.0/12"        # 写进 addzone 的 allow-transfer
 rndc:
   path: "/usr/sbin/rndc"
@@ -316,7 +330,7 @@ rndc:
 zone_guard:
   allowed_suffixes: []             # 建 zone 白名单，空=不限
 dnssec:
-  policy: "default"                # dnssec-policy 名；内置 default = ECDSA P-256 + NSEC
+  policy: "default"                # BIND 内置 default 策略（9.20 实测：单 ECDSA P-256 CSK + NSEC）
   key_directory: "/var/lib/bind/keys"  # named 职责；broker 不读写
 logging:
   level: "info"

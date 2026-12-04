@@ -302,6 +302,22 @@ func (s *Server) hZoneCreate(ctx *hctx) resInfo {
 		os.Remove(path)
 		return fail(ctx, ae(http.StatusBadGateway, "zone_load_failed", err.Error()))
 	}
+	if body.DNSSEC {
+		// waitSerial only proves the serial is served — an unsigned zone can
+		// satisfy it too. Confirm named actually flipped the zone secure, else
+		// the inline-signing artifacts could not be written (on Ubuntu named is
+		// AppArmor-confined to read-only under /etc; use a zones_dir under
+		// /var/lib/bind). Fail loudly instead of reporting a false success.
+		if _, done := s.waitZoneStatus(zone, func(st string) bool {
+			return bindexec.ZoneStatusSecure(st)
+		}, dnssecSettleTimeout); !done {
+			s.rndc.DelZone(zone)
+			os.Remove(path)
+			return fail(ctx, ae(http.StatusBadGateway, "zone_load_failed",
+				"zone did not become secure after addzone (inline-signing inactive); "+
+					"check that named can write zones_dir — Ubuntu AppArmor makes /etc/bind read-only for named, use /var/lib/bind/zones"))
+		}
+	}
 	s.reg.Add(registry.Zone{Name: zone, LastSerial: serial, DNSSEC: body.DNSSEC})
 	writeJSON(ctx.w, http.StatusCreated, ctx.rid, map[string]any{
 		"zone": zone, "created": true, "serial": serial, "dnssec": body.DNSSEC,
@@ -756,6 +772,97 @@ func (s *Server) hDNSSECSet(ctx *hctx) resInfo {
 	}
 	writeJSON(ctx.w, http.StatusOK, ctx.rid, resp)
 	return resInfo{status: http.StatusOK, changed: true}
+}
+
+type dnssecCheckDSBody struct {
+	State string `json:"state"` // "published" (default) | "withdrawn"
+}
+
+// hDNSSECCheckDS verifies the DS the parent actually publishes for a signed
+// zone and, only if it matches the zone's own DS, tells named via
+// `rndc dnssec -checkds <state>`. This closes the loop after the controller
+// publishes the DS at the parent, without trusting an unverified claim.
+func (s *Server) hDNSSECCheckDS(ctx *hctx) resInfo {
+	zone := ctx.zone
+	z, managed := s.reg.Get(zone)
+	if !managed {
+		return fail(ctx, ae(http.StatusForbidden, "not_managed",
+			fmt.Sprintf("zone %q is not managed by this broker", zone)))
+	}
+	state := "published"
+	if len(ctx.body) > 0 {
+		var body dnssecCheckDSBody
+		if e := decode(ctx, &body); e != nil {
+			return fail(ctx, e)
+		}
+		if body.State != "" {
+			state = body.State
+		}
+	}
+	if state != "published" && state != "withdrawn" {
+		return fail(ctx, ae(http.StatusBadRequest, "bad_request", "state must be 'published' or 'withdrawn'"))
+	}
+	if !z.DNSSEC {
+		return fail(ctx, ae(http.StatusConflict, "dnssec_not_enabled",
+			"zone is not signed; enable DNSSEC before checking the DS"))
+	}
+	mu := s.lockZone(zone)
+	mu.Lock()
+	defer mu.Unlock()
+
+	dump, err := s.res.AXFR(zone, true)
+	if err != nil {
+		return failTail(ctx, http.StatusBadGateway, "axfr_failed", err.Error(), "")
+	}
+	expected := bindexec.DelegationDS(dump.DNSSecRRs)
+	cfg := s.Cfg()
+	resolver, err := bindexec.ResolveResolverAddr(cfg.Resolver)
+	if err != nil {
+		return failTail(ctx, http.StatusBadGateway, "ds_lookup_failed", "resolver: "+err.Error(), "")
+	}
+	observed, err := bindexec.QueryParentDS(zone, resolver, time.Duration(cfg.Rndc.TimeoutS)*time.Second)
+	if err != nil {
+		return failTail(ctx, http.StatusBadGateway, "ds_lookup_failed", err.Error(), "")
+	}
+	matched := dsMatches(expected, observed)
+	resp := map[string]any{
+		"zone": zone, "state": state, "matched": matched, "published": false,
+		"resolver": resolver, "expected_ds": expected, "observed_ds": observed,
+	}
+	if matched {
+		out, err := s.rndc.CheckDS(zone, state)
+		if err != nil {
+			return failTail(ctx, http.StatusBadGateway, "rndc_failed",
+				"rndc dnssec -checkds failed: "+err.Error(), bindexec.Tail(out))
+		}
+		resp["published"] = state == "published"
+		resp["checkds"] = bindexec.Tail(out)
+	}
+	writeJSON(ctx.w, http.StatusOK, ctx.rid, resp)
+	return resInfo{status: http.StatusOK, changed: matched}
+}
+
+// dsMatches reports whether every DS the broker expects is present in the set
+// the parent publishes (the parent may carry extra digest types; we only require
+// ours to be there).
+func dsMatches(expected, observed []bindexec.DS) bool {
+	if len(expected) == 0 {
+		return false
+	}
+	for _, e := range expected {
+		found := false
+		for _, o := range observed {
+			if e.KeyTag == o.KeyTag && e.Algorithm == o.Algorithm &&
+				e.DigestType == o.DigestType && strings.EqualFold(e.Digest, o.Digest) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------------------

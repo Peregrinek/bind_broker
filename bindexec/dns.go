@@ -2,6 +2,7 @@ package bindexec
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -141,4 +142,59 @@ func (r *Resolver) AXFR(zone string, signed bool) (*AXFRResult, error) {
 		return nil, fmt.Errorf("AXFR %s: transfer contained no SOA", zone)
 	}
 	return res, nil
+}
+
+// ResolveResolverAddr turns the configured resolver spec into a concrete
+// host:port for outbound DNS queries. "system" (or empty) uses the first
+// nameserver from /etc/resolv.conf; anything else is an explicit server (a bare
+// host defaults to :53). Shared by dnssec:checkds and future resolver-backed
+// checks (e.g. verifying a zone's delegation points at this server).
+func ResolveResolverAddr(spec string) (string, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" || spec == "system" {
+		cc, err := dns.ClientConfigFromFile("/etc/resolv.conf")
+		if err != nil {
+			return "", fmt.Errorf("read system resolver: %w", err)
+		}
+		if len(cc.Servers) == 0 {
+			return "", fmt.Errorf("no nameserver in /etc/resolv.conf")
+		}
+		port := cc.Port
+		if port == "" {
+			port = "53"
+		}
+		return net.JoinHostPort(cc.Servers[0], port), nil
+	}
+	if _, _, err := net.SplitHostPort(spec); err != nil {
+		spec = net.JoinHostPort(spec, "53")
+	}
+	return spec, nil
+}
+
+// QueryParentDS asks an upstream (recursive) resolver for the DS records the
+// parent currently publishes for zone. An empty result means no DS is published
+// yet. Used by the checkds endpoint to confirm the parent before telling named
+// the DS is live. resolver is a host:port like "1.1.1.1:53".
+func QueryParentDS(zone, resolver string, timeout time.Duration) ([]DS, error) {
+	zone = NormalizeZone(zone)
+	m := new(dns.Msg)
+	m.SetQuestion(zone, dns.TypeDS)
+	m.RecursionDesired = true
+	c := &dns.Client{Timeout: timeout, Net: "udp"}
+	resp, _, err := c.Exchange(m, resolver)
+	if err != nil {
+		return nil, fmt.Errorf("query DS for %s at %s: %w", zone, resolver, err)
+	}
+	out := []DS{}
+	if resp.Rcode == dns.RcodeSuccess {
+		for _, rr := range resp.Answer {
+			if ds, ok := rr.(*dns.DS); ok {
+				out = append(out, DS{
+					Name: zone, KeyTag: ds.KeyTag, Algorithm: ds.Algorithm,
+					DigestType: ds.DigestType, Digest: strings.ToUpper(ds.Digest),
+				})
+			}
+		}
+	}
+	return out, nil
 }

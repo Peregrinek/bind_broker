@@ -90,6 +90,8 @@ bbkr token list
 | `zone_load_failed` | 502 | addzone 后 zone 未按预期开始服务（已清理） |
 | `unsupported_verb` | 501 | 目标 named 不支持 `rndc modzone`（DNSSEC 切换 / adopt 迁移需要它） |
 | `auth_backoff` | 429 | 源 IP 处于认证退避锁定期 |
+| `dnssec_not_enabled` | 409 | `dnssec:checkds` 作用于未签名 zone |
+| `ds_lookup_failed` | 502 | 解析器不可用或向 `resolver` 查父区 DS 失败 |
 
 ## 4. 幂等键
 
@@ -156,7 +158,9 @@ bbkr token list
 返回 `400 invalid_zone`。使用默认 ns1/ns2 时请随 `records` 提供 glue，或改用区外 NS。
 
 流程：渲染初始文件 → `rndc addzone`（先写文件再 addzone）→ 确认 SOA 开始服务。
-`dnssec:true` 时 stanza 附 `dnssec-policy`（配置项）+ `inline-signing yes`，密钥全由 named 管理。
+`dnssec:true` 时 stanza 附 `dnssec-policy`（配置项）+ `inline-signing yes`，密钥全由 named 管理；
+并额外等待 zone 真正进入 `secure` 状态，否则 `502 zone_load_failed` 并清理（避免 named 写不了
+`zones_dir`、如 AppArmor 只读 `/etc/bind` 时假成功）。
 
 响应 `201`：
 
@@ -341,7 +345,31 @@ nsupdate 等价原子性：ops 在内存中按序应用 → 渲染 → 原子换
 目标为启用仍回 `ds`）。关闭签名后，既有 RRSIG 要等 TTL 过期才真正消失（响应语义是
 accepted）。错误：`403 not_managed`、`501 unsupported_verb`、`502 rndc_failed`。
 
-### 6.13 `GET /rzovr/v1/status` — 主机状态（reader）
+### 6.13 `POST /rzovr/v1/zones/{zone}/dnssec:checkds` — 核对父区 DS 并标记已发布（admin）
+
+控制器把 DS 提交到父区后调用本端点：broker 向全局 `resolver`（上游递归解析器，
+`system` 或指定 host:port）查询父区**实际发布**的 DS，与本 zone 派生的 DS（§6.11 的 `ds`）逐条比对：
+
+- **匹配** → 执行 `rndc dnssec -checkds <state> <zone>`（默认 `state=published`），推进
+  named 的 dnssec-policy 状态机（`ds: hidden → published`），返回 `matched:true, published:true`。
+- **不匹配**（父区尚无 DS / DS 不同 / 未传播）→ **不改 named 状态**，返回
+  `matched:false, published:false` 并带 `expected_ds` 与 `observed_ds` 供排查。
+
+请求体（可选）：`{"state":"published"}`（或 `"withdrawn"`，用于撤 DS 的轮换场景）。
+
+```json
+{"data":{"zone":"example.com.","state":"published","matched":true,"published":true,
+  "resolver":"1.1.1.1:53",
+  "expected_ds":[{"name":"example.com.","keytag":33542,"algorithm":13,"digest_type":2,"digest":"…"}],
+  "observed_ds":[{"name":"example.com.","keytag":33542,"algorithm":13,"digest_type":2,"digest":"…"}],
+  "checkds":"…rndc 输出尾部…"}}
+```
+
+需 broker 主机能出站 DNS（`resolver` 默认 `system`，即 /etc/resolv.conf）。错误：`403 not_managed`、
+`409 dnssec_not_enabled`（zone 未签名）、`400 bad_request`（state 非法）、
+`502 ds_lookup_failed`（解析器不可用 / 查父区失败）、`502 axfr_failed`、`502 rndc_failed`。
+
+### 6.14 `GET /rzovr/v1/status` — 主机状态（reader）
 
 ```json
 {"data":{"broker_version":"0.0.2","uptime_s":3600,
@@ -358,7 +386,7 @@ accepted）。错误：`403 not_managed`、`501 unsupported_verb`、`502 rndc_fa
 > tombstone，下次 `delzone` 才清掉），属命名服务内部计数、不影响解析与 `zones_managed`，
 > 监控请勿直接拿它跟 `zones_managed` 做等值断言。
 
-### 6.14 `GET /rzovr/v1/logs/stream` — 实时日志流（admin，SSE）
+### 6.15 `GET /rzovr/v1/logs/stream` — 实时日志流（admin，SSE）
 
 Server-Sent Events（`Content-Type: text/event-stream`）**长连接**，实时推送 daemon 的
 slog 日志（每条一个 `data:` JSON 行），用于远程调试——无需登录主机 `journalctl -f`。

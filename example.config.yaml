@@ -13,6 +13,12 @@ listen: "127.0.0.1:9477"
 # allow-listed in every generated allow-transfer clause.
 dns_addr: "127.0.0.1:53"
 
+# Upstream resolver for the broker's own outbound lookups (e.g. dnssec:checkds
+# verifying the DS the parent publishes; future: checking a zone's delegation
+# points at this server). "system" = use /etc/resolv.conf, or an explicit
+# "host:port" like "1.1.1.1:53". Requires outbound DNS from this host.
+resolver: "system"
+
 # All broker-owned data lives here (0700, owner bbkr); fixed file names:
 #   broker.crt / broker.key  — TLS material (auto-generated)
 #   tokens.json              — token store, managed by `bbkr token`
@@ -25,9 +31,11 @@ store_dir: "/var/lib/bbkr"
 #   audit-YYYYMMDD.jsonl.tar.gz  — daily rotation archives
 log_dir: "/var/log/bbkr"
 
-# Master files directory. The broker is the ONLY writer; must be writable
-# by the bbkr user (group bind, mode 2775 — see scripts/init-named.sh).
-zones_dir: "/etc/bind/zones"
+# Master files directory. The broker is the ONLY writer; must be writable by the
+# bbkr user (group bind, mode 2775 — see scripts/init-named.sh). Keep it under
+# /var/lib/bind: Ubuntu's AppArmor profile makes /etc/bind read-only for named,
+# which breaks DNSSEC inline-signing (named must write .signed.jnl/.jbk there).
+zones_dir: "/var/lib/bind/zones"
 
 # Management network CIDR added to every generated allow-transfer clause
 # (controller-side AXFR for verification). Empty = loopback + dns_addr only.
@@ -42,9 +50,10 @@ zone_guard:
   allowed_suffixes: []
 
 dnssec:
-  # dnssec-policy name used for signed zones; built-in "default" =
-  # ECDSA P-256 KSK+ZSK with NSEC. Keys are generated and rolled by named
-  # inside key_directory — the broker never touches them.
+  # dnssec-policy name used for signed zones. "default" is BIND's built-in
+  # policy (measured on 9.20: a single ECDSA P-256 CSK, NSEC, no CDS published).
+  # Keys are generated and rolled by named inside key_directory — the broker
+  # never touches them.
   policy: "default"
   key_directory: "/var/lib/bind/keys"
 

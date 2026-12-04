@@ -122,7 +122,7 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/etc/bind/zones /var/lib/bbkr /var/log/bbkr
+ReadWritePaths=/var/lib/bind/zones /var/lib/bbkr /var/log/bbkr
 
 [Install]
 WantedBy=multi-user.target
