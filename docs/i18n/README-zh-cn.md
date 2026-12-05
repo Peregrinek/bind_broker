@@ -22,6 +22,9 @@ HTTPS API 来管理 DNS zone：创建/删除 zone、原子地增改删记录、�
 curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts/install.sh | sudo bash
 ```
 
+需要走代理？在 `bash` 前传 `PROXY=http://host:port` 并追加 `-s -- --with-proxy`，
+GitHub 下载和 apt 都会走代理（详见 [`docs/install.md`](../install.md)）。
+
 结束后会打印一个 `deployment complete` 框，里面有你的 **admin token——只显示一次，
 请立刻复制**：
 
@@ -60,4 +63,4 @@ curl -sk -X POST https://127.0.0.1:9477/rzovr/v1/zones \
 
 ## 许可
 
-Private. All rights reserved.
+[MIT](../../LICENSE) © 2026 PeregrineK
