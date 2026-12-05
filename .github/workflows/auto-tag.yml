@@ -40,8 +40,31 @@ jobs:
             echo "tag=v0.0.1" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          msgs=$(git log --pretty=format:'%s%n%b' "${last}..HEAD")
+          # Path-based release gate: a release tracks the Go artifact. Ranges
+          # touching ONLY docs/scripts/tools/workflows do not cut a version —
+          # the binary is unchanged and one-liner users fetch scripts from raw
+          # main anyway (tarball scripts are a convenience snapshot that may
+          # legitimately lag). Everything not matched below counts as code.
+          non_code='^(docs/|scripts/|tools/|DESIGN/|\.github/)|\.md$|^LICENSE|^example\.config\.yaml$'
+          if ! git diff --name-only "${last}..HEAD" | grep -Evq "$non_code"; then
+            echo "only docs/scripts/CI paths changed since ${last} — no release"
+            exit 0
+          fi
+          # Version inference counts only commits that touch code paths.
+          # Merge commits report no files here (git show does not diff merges);
+          # their constituent commits are in rev-list and carry the types.
+          msgs=""
+          while read -r sha; do
+            files=$(git show --name-only --format= "$sha")
+            if [ -n "$files" ] && grep -Evq "$non_code" <<< "$files"; then
+              msgs+="$(git log -1 --pretty=format:'%s%n%b' "$sha")"$'\n'
+            fi
+          done < <(git rev-list "${last}..HEAD")
           IFS='.' read -r maj min pat <<< "${last#v}"
+          if [ -z "$msgs" ]; then
+            echo "no code-touching commits since ${last}, skipping"
+            exit 0
+          fi
           if grep -qE '(^|[[:space:]])BREAKING CHANGE(:| )|^[a-zA-Z]+(\([^)]*\))?!:' <<< "$msgs"; then
             next="v$((maj + 1)).0.0"
           elif grep -qE '^feat(\([^)]*\))?!?:' <<< "$msgs"; then

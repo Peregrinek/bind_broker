@@ -55,18 +55,23 @@
 - **`ci.yml`**（每次 push / PR）：`gofmt -l` 空 → `go vet ./...` → 交叉编译 linux
   amd64+arm64（`-trimpath`）→ 扫描二进制无构建机 Windows 路径 → `bash -n` +
   `shellcheck -S error`（`scripts/*.sh` `tools/*.sh`）→ `example.config.yaml` 可解析。任一红即失败。
-- **`auto-tag.yml`**（仅 push `main`）：按 conventional commits 从上一个 tag 推断下一个
-  semver 并打 tag（见「版本推断」）；HEAD 已被 release tag 指向则 no-op。用 `GITHUB_TOKEN`
-  推的 tag 不会再触发 `on: push`（GitHub 防递归），故它**直接 `workflow_call` 调 `release.yml`**。
+- **`auto-tag.yml`**（仅 push `main`）：先过**路径门**——`git diff <last_tag>..HEAD` 全部落在
+  `docs/ scripts/ tools/ DESIGN/ .github/ *.md LICENSE example.config.yaml` 则不发版
+  （发版只跟踪 Go 产物；tarball 里的 scripts 是方便快照，允许滞后于 raw main）；
+  再按 conventional commits 推断下一个 semver 并打 tag（见「版本推断」）；HEAD 已被
+  release tag 指向则 no-op。用 `GITHUB_TOKEN` 推的 tag 不会再触发 `on: push`（GitHub
+  防递归），故它**直接 `workflow_call` 调 `release.yml`**。
 - **`release.yml`**（`v*` tag push / 被 auto-tag 调用 / 手动 dispatch）：过 gofmt+vet 门槛 →
   交叉编译并打包 `bbkr-<ver>-linux-{amd64,arm64}.tar.gz`（内含 `bbkr` + `init-named.sh` +
   `install.sh` + `update.sh`）+ `checksums.txt`（sha256）→ 建/更新 GitHub Release，
   **body 内联「上一 tag→本 tag」的完整 commit changelog**（每条带 commit 链接，不是裸 compare 链接）。
 
-**版本推断（auto-tag.yml，取 `<last_tag>..HEAD` 的提交）**：`BREAKING CHANGE` 或类型带 `!`
+**版本推断（auto-tag.yml，取 `<last_tag>..HEAD` 中**触碰代码路径**的提交；docs/scripts/tools/
+workflows-only 的提交不计入类型推断，`feat(scripts)` 不会抬 minor）**：`BREAKING CHANGE` 或类型带 `!`
 → major；含 `feat:` → minor；含 `fix|perf|refactor|revert|chore|build|ci|docs|style|test:`
 → patch；全是非约定提交 → 不发版。⚠️ **`feat:` 触发 minor（如 v0.1.0）；想发 patch（v0.0.x）
-只能用 `fix/chore/ci/docs/...`。**
+只能用 `fix/chore/ci/docs/...`。**纯文档/脚本改动建议走 `doc/*`、`scripts/*` 分支（人的约定，
+不做 CI 强制），合入 main 后不产生新版本。
 
 **标准贡献流程（每个改动都走这套）**：
 
