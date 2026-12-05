@@ -89,7 +89,7 @@ func (s *Server) mutateZone(zone string, mutate func(*bindexec.ZoneFile) (bool, 
 	if err := bindexec.CheckLoadable(zf); err != nil {
 		return false, 0, "", ae(http.StatusBadRequest, "invalid_zone", err.Error())
 	}
-	serial := bindexec.NextSerial(zf.SOA.Serial, time.Now())
+	serial := bindexec.NextSerial(s.serialFloor(zone, zf.SOA.Serial), time.Now())
 	zf.SOA.Serial = serial
 	if err := bindexec.WriteZoneFile(path, bindexec.Render(zf)); err != nil {
 		return false, 0, "", ae(http.StatusInternalServerError, "write_failed", err.Error())
@@ -97,7 +97,7 @@ func (s *Server) mutateZone(zone string, mutate func(*bindexec.ZoneFile) (bool, 
 	out, err := s.rndc.Reload(zone)
 	if err != nil {
 		tail := bindexec.Tail(out)
-		s.rollback(path, zone)
+		s.rollback(path, zone, 0)
 		return false, 0, tail, &apiError{status: http.StatusBadGateway, code: "rndc_failed",
 			msg: "reload failed, previous generation restored", tail: tail}
 	}
@@ -109,7 +109,7 @@ func (s *Server) mutateZone(zone string, mutate func(*bindexec.ZoneFile) (bool, 
 			err = s.waitSerial(zone, uint32(serial), signed)
 		}
 		if err != nil {
-			s.rollback(path, zone)
+			s.rollback(path, zone, serial)
 			return false, 0, "", &apiError{status: http.StatusBadGateway, code: "drift_after_reload",
 				msg: err.Error() + "; previous generation restored"}
 		}
@@ -136,10 +136,43 @@ func (s *Server) waitSerial(zone string, serial uint32, signed bool) error {
 	return s.res.WaitForSerial(zone, serial, 5*time.Second)
 }
 
-func (s *Server) rollback(path, zone string) {
+// serialFloor returns the SOA serial a new generation must be derived from:
+// the file serial, or the serial named currently SERVES when that is ahead.
+// Inline-signed zones maintain their signed serial independently and it can
+// run ahead of the file (DESIGN §5.5); a "new" file whose serial is not newer
+// than the served one is ignored as stale on reload and never re-signed —
+// every subsequent update then silently fails to reach clients (observed in
+// production: served frozen while the broker reported changed:true because the
+// stale served serial still satisfied the >= check).
+func (s *Server) serialFloor(zone string, fileSerial uint64) uint64 {
+	served, err := s.res.QuerySOASerial(zone)
+	if err != nil || uint64(served) <= fileSerial {
+		return fileSerial
+	}
+	s.log.Warn("served serial ahead of file serial; raising the next serial floor",
+		"zone", zone, "file_serial", fileSerial, "served_serial", served)
+	return uint64(served)
+}
+
+// rollback restores the previous generation. aboveSerial is the serial named
+// may already hold in memory (the failed generation): the restored file must
+// stay NEWER than that, otherwise named skips the rollback reload as stale
+// and disk/memory diverge (observed in production). aboveSerial == 0 means
+// named never loaded the failed generation — restore as-is.
+func (s *Server) rollback(path, zone string, aboveSerial uint64) {
 	if err := bindexec.RollbackZoneFile(path); err != nil {
 		s.log.Error("rollback failed", "zone", zone, "error", err)
 		return
+	}
+	if aboveSerial > 0 {
+		if zf, err := bindexec.ReadZoneModel(path, zone); err != nil {
+			s.log.Error("rollback re-read failed", "zone", zone, "error", err)
+		} else if zf.SOA.Serial <= aboveSerial {
+			zf.SOA.Serial = bindexec.NextSerial(aboveSerial, time.Now())
+			if err := bindexec.WriteZoneFile(path, bindexec.Render(zf)); err != nil {
+				s.log.Error("rollback serial bump failed", "zone", zone, "error", err)
+			}
+		}
 	}
 	if _, err := s.rndc.Reload(zone); err != nil {
 		s.log.Error("reload after rollback failed", "zone", zone, "error", err)
@@ -728,6 +761,15 @@ func (s *Server) hDNSSECSet(ctx *hctx) resInfo {
 	}
 	current := bindexec.StanzaHasDNSSEC(showOut)
 	if current == body.Enabled {
+		if z.DNSSEC != current {
+			// named's runtime state disagrees with the registry (a failed
+			// toggle elsewhere or manual rndc work); heal the registry so
+			// serial verification picks the right semantics.
+			s.log.Warn("registry dnssec flag out of sync with named; healing",
+				"zone", zone, "registry", z.DNSSEC, "named", current)
+			z.DNSSEC = current
+			s.reg.Add(z)
+		}
 		resp := map[string]any{"zone": zone, "enabled": current, "changed": false}
 		if body.Enabled {
 			s.attachDelegation(zone, resp)
