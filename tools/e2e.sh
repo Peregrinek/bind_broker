@@ -85,9 +85,9 @@ expect "duplicate create" 409 zone_exists
 req POST /rzovr/v1/zones "$TOKEN" '{"name":"*.bad.example.com"}'
 expect "wildcard zone create" 400 invalid_zone
 # regression: an out-of-bailiwick NS whose FQDN string-ends with the zone name
-# ("genesis.ns.example.com." ends in "s.example.com." across a label boundary)
+# ("edge.ns.example.com." ends in "s.example.com." across a label boundary)
 # must not be misread as in-bailiwick and rejected for missing glue
-req POST /rzovr/v1/zones "$TOKEN" '{"name":"s.example.com","default_ttl":300,"ns":["genesis.ns.example.com."]}'
+req POST /rzovr/v1/zones "$TOKEN" '{"name":"s.example.com","default_ttl":300,"ns":["edge.ns.example.com."]}'
 expect "false-suffix out-of-bailiwick NS accepted" 201
 req GET /rzovr/v1/zones/e2e.example.com "$TOKEN"; expect "zone detail" 200
 [ -n "$(jget data.file_sha256)" ] && ok "zone file sha256 present" || bad "no file_sha256"
@@ -219,7 +219,7 @@ rm -f "$FDIR/foreign.example.com.db"
 
 echo "== rbac / glob =="
 RTOK_LINE=$(su -s /bin/bash bbkr -c '/usr/local/bin/bbkr token create --id e2e-reader --role reader' | sed -n 2p)
-LTOK_LINE=$(su -s /bin/bash bbkr -c "/usr/local/bin/bbkr token create --id e2e-limited --role admin --zones '*.other.com'" | sed -n 2p)
+LTOK_LINE=$(su -s /bin/bash bbkr -c "/usr/local/bin/bbkr token create --id e2e-limited --role admin --zones '*.other.example'" | sed -n 2p)
 sleep 1 # SIGHUP reload is async
 req GET /rzovr/v1/zones "$RTOK_LINE"; expect "reader can list" 200
 req POST "/rzovr/v1/zones/e2e.example.com:reload" "$RTOK_LINE" '{}'; expect "reader cannot mutate" 403 forbidden
