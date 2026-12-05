@@ -20,7 +20,51 @@
 #               `sudo MGMT_CIDR=100.64.0.0/12 bash install.sh`). BIND_REPAIR
 #               (auto|backup|discard|abort) controls recovery when the host's
 #               bind9 dpkg state is broken; see init-named.sh header.
+#
+# Options:
+#   --with-proxy[=URL]
+#               route the GitHub downloads (API / release tarball / raw fetches)
+#               through an HTTP or SOCKS proxy — `sudo` strips the caller's
+#               proxy env, so one-liner installs behind a proxy need this:
+#                 curl -fsSL <install.sh> | sudo PROXY=http://127.0.0.1:8080 bash -s -- --with-proxy
+#               URL resolution: `=URL` argument, else $PROXY, else an already
+#               set https_proxy/all_proxy. apt (init-named.sh) inherits the
+#               exported proxy env as well. Local health-check curls always
+#               bypass the proxy (no_proxy).
+#   -h, --help  show this help
 set -euo pipefail
+
+usage() {
+	sed -n '2,40p' "${BASH_SOURCE[0]:-$0}" | grep '^#' | cut -c3-
+}
+
+WITH_PROXY=0
+PROXY_URL="${PROXY:-}"
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--with-proxy) WITH_PROXY=1 ;;
+		--with-proxy=*) WITH_PROXY=1; PROXY_URL="${1#--with-proxy=}" ;;
+		-h | --help) usage; exit 0 ;;
+		*) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
+	esac
+	shift
+done
+if [ "$WITH_PROXY" = 1 ]; then
+	[ -n "$PROXY_URL" ] || PROXY_URL="${https_proxy:-${HTTPS_PROXY:-${all_proxy:-${ALL_PROXY:-}}}}"
+	if [ -z "$PROXY_URL" ]; then
+		echo "[bbkr-install] ERROR: --with-proxy given but no proxy URL found;" >&2
+		echo "[bbkr-install]        use --with-proxy=http://HOST:PORT (or socks5h://HOST:PORT), or set PROXY=..." >&2
+		exit 2
+	fi
+	case "$PROXY_URL" in
+		*@*) echo "[bbkr-install] downloads via proxy: <URL contains credentials, hidden>" ;;
+		*) echo "[bbkr-install] downloads via proxy: $PROXY_URL" ;;
+	esac
+	export http_proxy="$PROXY_URL" https_proxy="$PROXY_URL" all_proxy="$PROXY_URL"
+	export HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" ALL_PROXY="$PROXY_URL"
+	no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
+	export no_proxy NO_PROXY="$no_proxy"
+fi
 
 REPO="Peregrinek/bind_broker"
 REF="${REF:-main}"
@@ -53,7 +97,7 @@ HERE=""
 INIT="${HERE:+$HERE/init-named.sh}"
 if [ -z "$INIT" ] || [ ! -f "$INIT" ]; then
 	log "fetching init-named.sh from ${RAW}/scripts/init-named.sh"
-	curl -fsSL "${RAW}/scripts/init-named.sh" -o "$TMP/init-named.sh" \
+	curl -fsSL --connect-timeout 10 --max-time 60 "${RAW}/scripts/init-named.sh" -o "$TMP/init-named.sh" \
 		|| die "cannot fetch init-named.sh (set REF or run from a checkout)"
 	INIT="$TMP/init-named.sh"
 fi
@@ -67,15 +111,15 @@ else
 	VER="${VERSION:-}"
 	if [ -z "$VER" ]; then
 		log "resolving latest release tag"
-		VER=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" |
-			sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+		VER=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/${REPO}/releases/latest" |
+			sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || true)
 		[ -n "$VER" ] || die "cannot resolve latest release (set VERSION=vX.Y.Z or BBKR_BIN=...)"
 	fi
 	BASE="bbkr-${VER}-linux-${ARCH}"
 	URL="https://github.com/${REPO}/releases/download/${VER}/${BASE}.tar.gz"
 	log "downloading $URL"
-	curl -fsSL "$URL" -o "$TMP/${BASE}.tar.gz" || die "download failed: $URL"
-	if curl -fsSL "https://github.com/${REPO}/releases/download/${VER}/checksums.txt" \
+	curl -fsSL --connect-timeout 10 --max-time 600 "$URL" -o "$TMP/${BASE}.tar.gz" || die "download failed: $URL"
+	if curl -fsSL --connect-timeout 10 --max-time 60 "https://github.com/${REPO}/releases/download/${VER}/checksums.txt" \
 		-o "$TMP/checksums.txt" 2>/dev/null; then
 		(cd "$TMP" && grep " ${BASE}.tar.gz\$" checksums.txt | sha256sum -c -) \
 			|| die "sha256 verification failed for ${BASE}.tar.gz"
@@ -164,7 +208,7 @@ fi
 FP=$(su -s /bin/bash bbkr -c "$BIN_PATH fingerprint" 2>/dev/null || echo "<unavailable>")
 LISTEN_ADDR=$(sed -n 's/^listen:[[:space:]]*"\(.*\)".*/\1/p' "$CONFIG" 2>/dev/null | head -1)
 LISTEN_ADDR=${LISTEN_ADDR:-127.0.0.1:9477}
-HEALTH=$(curl -sk --max-time 5 "https://${LISTEN_ADDR}/health" || true)
+HEALTH=$(curl -sk --noproxy '*' --max-time 5 "https://${LISTEN_ADDR}/health" || true)
 
 echo
 log "============================================================"
