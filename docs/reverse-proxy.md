@@ -23,8 +23,12 @@ bbkr 默认在管理网/回环上以**自签证书**直接提供 HTTPS，客户�
 3. **透传 `Authorization` 与 `Idempotency-Key`。** 这两个头都带**连字符**，主流代理默认
    转发。（注意：nginx 默认丢弃带**下划线**的头，本 API 不涉及。）不要开启会吃掉
    `Authorization` 的代理端 basic-auth。
-4. **HTTP/1.1 + 合理超时。** 变更 verb 内部调用 `rndc`，通常数秒；`proxy_read_timeout`
-   别低于 ~30s。
+4. **HTTP/1.1 + 足够大的读超时。** 变更 verb 的内部预算：`rndc reload`（≤ `rndc.timeout_s`，
+   默认 10s）→ served-serial 等待（未签名 zone 5s / 签名 zone 30s）→ 失败重试一次
+   reload → 回滚，**最坏 ~90s**。代理读超时请给 **≥ 120s**（nginx `proxy_read_timeout`、
+   Apache `ProxyTimeout`、Traefik `responseHeaderTimeout`）；用默认 60s 会在慢请求上
+   先行断开回 504（此时 broker 往往仍在执行甚至已成功完成，见 §9）。SSE 日志流另要求
+   读超时 > 15s 心跳间隔（见第 8 条）。
 5. **请求体上限 ≥ 2 MiB。** bbkr 自身 `maxBodyBytes = 2 MiB`，更大的 body 会被截断 →
    JSON 解析失败 → `400 bad_request`。代理端设 ≥ 2 MiB（如 10 MiB）即可。
 6. **路由 `/rzovr/`（API 前缀）与 `/health`（免鉴权探活）。** zone 动作路径含冒号
@@ -113,9 +117,10 @@ server {
     proxy_set_header X-Real-IP         $remote_addr;          # 为将来 bbkr 支持预留
     proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_connect_timeout 60s;
+    proxy_connect_timeout 5s;    # 回环后端：连不上 = bbkr 没起，快速失败
     proxy_send_timeout    60s;
-    proxy_read_timeout    60s;
+    proxy_read_timeout    120s;  # 覆盖变更 verb 最坏 ~90s（§1 第 4 条）；
+                                 # 默认 60s 会让慢 PUT/POST 变 504（§9）
 
     location /rzovr/ {
         limit_req zone=bbkr_rl burst=20 nodelay;   # 缓解全局认证退避 DoS
@@ -139,7 +144,8 @@ server {
 ```
 
 要点：`proxy_pass` 用 `https://` + `proxy_ssl_verify off`（自签）；`limit_req` 缓解退避
-DoS；`client_max_body_size` ≥ 2 MiB；其余（超时、keepalive、HSTS）是加固项。
+DoS；`client_max_body_size` ≥ 2 MiB；`proxy_read_timeout` ≥ 120s 覆盖变更 verb 最坏
+耗时（§1 第 4 条 / §9）；其余（keepalive、HSTS）是加固项。
 
 ---
 
@@ -204,7 +210,7 @@ ns.yourserver.net {
     ProxyPreserveHost On
     RequestHeader set X-Forwarded-Proto "https"
     RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"   # mod_proxy 自动追加 X-Forwarded-For
-    ProxyTimeout 60                                  # rndc 变更留足超时
+    ProxyTimeout 120                               # 覆盖变更 verb 最坏 ~90s（§1 第 4 条）
 
     ProxyPass        /rzovr/ https://127.0.0.1:9477/rzovr/
     ProxyPassReverse /rzovr/ https://127.0.0.1:9477/rzovr/
@@ -240,6 +246,8 @@ http:
   serversTransports:
     bbkr-insecure:
       insecureSkipVerify: true                # bbkr 自签；或用 rootCAs 指定 broker.crt
+      forwardingTimeouts:
+        responseHeaderTimeout: 120s           # 覆盖变更 verb 最坏 ~90s（§1 第 4 条）
   middlewares:
     bbkr-ratelimit:
       rateLimit: { average: 10, burst: 20 }
@@ -271,3 +279,28 @@ curl -s https://ns.yourserver.net/rzovr/v1/status -H "Authorization: Bearer $TOK
 - [ ] 无 token → `401 invalid_token`（鉴权仍生效）
 - [ ] 代理侧已配限流 / 访问控制（见 §2，公网暴露**必须**）
 - [ ] 若 pin 后端证书：确认证链与 `proxy_ssl_name`/SNI 匹配自签证书 SAN
+
+---
+
+## 9. 504 排查（实测案例）
+
+现象：客户端（CI/脚本）收到代理的 `504 Gateway Time-out` HTML 页，而同样的 PUT 平时
+只需几十毫秒（例：每小时刷新 CDN IP 池的 workflow，desired-set PUT 偶发 504）。
+
+504 = **代理先断开了连接**，broker 大概率仍在执行、且常常已成功完成。排查顺序：
+
+1. **数据落地了吗**：`dig @<dns_addr> <zone> A | wc -l` 或 `GET …/records`；
+2. **broker 侧的真实耗时与结果**：`journalctl -u bbkr` 找该请求的 `duration_ms`，
+   `audit.jsonl` 看 `result`（`ok` 还是 `drift_after_reload`）；
+3. **代理错误日志的超时类型**（以 nginx 为例）：`while reading response header` =
+   后端慢 → 调大 `proxy_read_timeout` 到 ≥ 120s；`while connecting to upstream` =
+   后端连不上 → 查 bbkr 存活（`systemctl status bbkr`）。
+
+若 audit 显示 `drift_after_reload`：不是代理问题，是 served-serial 轮询不通——按
+`/etc/bbkr/config.yaml` 的 `dns_addr` 在主机上验证 `dig @<dns_addr> <zone> SOA`。
+
+**重试是安全的**（只要请求带了 `Idempotency-Key`）：broker 只把 status < 500 的结果
+存入去重表，5xx/超时后同 key + 同 payload 重试是真重执行；若首次已成功，重试会
+重放首次结果（`X-Idempotent-Replay: true`），不会重复应用。CI 脚本建议：验 HTTP
+状态码（别直接拿 504 的 HTML 去解 JSON）+ 同 key 重试 2–3 次 + `curl -m` 大于代理
+读超时。

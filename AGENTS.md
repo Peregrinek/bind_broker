@@ -22,6 +22,30 @@
 - 品牌/项目名写作 `bind_broker`（仓库/模块名）；二进制只有 `bbkr`（daemon + 离线
   子命令 `token`/`fingerprint`），unit/用户名同 `bbkr`。
 
+## 域名规范（公开内容 Fake-domain only）
+
+发布内容（git 跟踪的所有文件：代码、注释、文档、脚本、workflow）**禁止出现
+真实/特征域名**——任何示例、测试、文档、注释里的域名只允许来自以下 fake 集合：
+
+- 项目 lab/文档域名：`*.mask`、`*.example`、`*.yourserver.net`
+- RFC 2606 保留：`example.com` / `example.net` / `example.org`（含子域）、`*.test`、
+  `*.invalid`、`localhost`；及 `version.bind`（chaos 探活名）
+- IP 只用保留/文档段：`127.0.0.0/8`、`10/8`、`192.168/16`、`172.16/12`、`100.64/10`、
+  `192.0.2/24`、`198.51.100/24`、`203.0.113/24`、`fc00::/7`、`2001:db8::/32`；
+  公共解析器默认值（`1.1.1.1`、`9.9.9.9`）视同基础设施例外
+
+唯一例外（构建/导航必需，非示例数据）：go.mod/go.sum 的模块路径
+（`github.com/…`、`gopkg.in/…`、`golang.org/…`）、本仓库的 GitHub/raw/releases URL、
+文档中第三方官方链接（debian.org、isc.org、readthedocs.io 等）。
+
+附加约束：
+- **特征主机名 label 同样泛化**（生产机器名/业务名不得出现在 fake 域下，
+  如 `genesis.ns.example.com` → 改 `edge.ns.example.com`）；本地代理端口等
+  环境指纹用中性占位（如 `:8080`）。
+- 真实素材（事故域名、真 token、私网拓扑）只能进 `vc/`（已 gitignore）。
+- 提交前自查：`git ls-files | xargs grep -InE '<特征词>'` 必须零命中；
+  token 只允许 `bb_xxx…` 占位形式。
+
 ## 技术栈（v0.0.1 冻结）
 
 - Go 1.26；**stdlib `net/http` + `log/slog`**，不引 web 框架。
@@ -44,7 +68,8 @@
 - 常量时间比较 token；变更 verb 全部过幂等键中间件。
 - 文件写一律 temp+fsync+rename；保留 `.prev` 一代供回滚（DESIGN §5.3）。
 - exec rndc 一律带超时与输出截断（审计 `rndc_tail` ≤ 4KB）。
-- 提交门槛：`gofmt -l` 空 + `go vet ./...` + 交叉编译通过（仓库无测试文件，见“验证与调试”）。
+- 提交门槛：`gofmt -l` 空 + `go vet ./...` + 交叉编译通过（仓库无测试文件，见“验证与调试”）
+  + 无真实/特征域名与 token（见「域名规范」）。
 - CI/CD 与发布：见下方 **## CI/CD 与发布流程**（三个 workflow + 标准 PR/tag/release 流程）。
   提交信息一律**英文** + conventional commits，否则不触发发版。
 
@@ -135,7 +160,8 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/bbkr ./bbkr
 ## 验证与调试
 
 - **仓库不留单元测试**：无 `*_test.go`；仓库有且只有一种版本的代码。
-  唯一例外：`tools/e2e.sh`（对着真 BIND 的全链路验证，不算代码的另一版本）。
+  唯一例外：`tools/` 下对着真 BIND 的验证脚本（`e2e.sh` 全链路、
+  `harsh-e2e.sh` 对抗性 soak、`netlab.sh` netns 实验室），不算代码的另一版本。
 - **debug 一律走日志**：slog JSON（stderr → journald）+ `audit.jsonl`（含 `rndc_tail`）；
   日志/审计永不含明文 token。
 - 集成验证：`scripts/init-named.sh` 初始化真 BIND（9.18 / 9.20）后跑 `tools/e2e.sh`

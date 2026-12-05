@@ -25,6 +25,10 @@ first admin token:
 curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts/install.sh | sudo bash
 ```
 
+Behind a proxy? Append `-s -- --with-proxy` and pass `PROXY=http://host:port`
+before `bash` — GitHub downloads and apt then go through it (see
+[`docs/install.md`](docs/install.md)).
+
 When it finishes it prints a `deployment complete` box with your **admin token — shown
 only once, so copy it right away**:
 
@@ -63,4 +67,4 @@ curl -sk -X POST https://127.0.0.1:9477/rzovr/v1/zones \
 
 ## License
 
-Private. All rights reserved.
+[MIT](LICENSE) © 2026 PeregrineK

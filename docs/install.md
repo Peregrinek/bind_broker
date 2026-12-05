@@ -10,6 +10,19 @@ spells out each step it performs, for manual setups and other distros. Day-2 tas
 curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts/install.sh | sudo bash
 ```
 
+Behind an HTTP/SOCKS proxy? `sudo` strips the caller's proxy environment, so pass
+the proxy explicitly — it is then used for the GitHub downloads **and** apt
+(init-named.sh), while local health checks always bypass it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Peregrinek/bind_broker/main/scripts/install.sh \
+  | sudo PROXY=http://127.0.0.1:8080 bash -s -- --with-proxy
+# or inline: ... | sudo bash -s -- --with-proxy=socks5h://127.0.0.1:8080
+```
+
+URL resolution: `--with-proxy=URL` argument, else `$PROXY`, else an already
+exported `https_proxy`/`all_proxy`. `update.sh` accepts the same flag.
+
 `install.sh` downloads the latest release for your arch (sha256-verified), runs the
 host initialization below, installs `/usr/local/bin/bbkr` + `bbkr.service`, starts it,
 creates the first admin token if none exists (plaintext printed once, inside the

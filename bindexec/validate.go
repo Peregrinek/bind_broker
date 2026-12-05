@@ -235,7 +235,7 @@ func CheckLoadable(zf *ZoneFile) error {
 		}
 		target := NormalizeZone(r.Rdata)
 		// label-boundary aware in-bailiwick test: a bare HasSuffix would
-		// misread "genesis.ns.example.com." as inside "s.example.com."
+		// misread "edge.ns.example.com." as inside "s.example.com."
 		// (the suffix crosses a label boundary), then demand glue for an
 		// out-of-zone NS and reject a perfectly loadable zone.
 		if target != origin && !strings.HasSuffix(target, "."+origin) {
