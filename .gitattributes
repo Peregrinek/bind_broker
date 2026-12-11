@@ -1,0 +1,4 @@
+# Shell scripts must always be LF: they execute on Linux (BIND hosts, WSL, CI).
+# A CRLF working copy breaks bash with cryptic "do\r" syntax errors and shows
+# up as phantom "modified" status under core.autocrlf=true.
+*.sh text eol=lf

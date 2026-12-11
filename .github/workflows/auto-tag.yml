@@ -45,7 +45,7 @@ jobs:
           # the binary is unchanged and one-liner users fetch scripts from raw
           # main anyway (tarball scripts are a convenience snapshot that may
           # legitimately lag). Everything not matched below counts as code.
-          non_code='^(docs/|scripts/|tools/|DESIGN/|\.github/)|\.md$|^LICENSE|^example\.config\.yaml$'
+          non_code='^(docs/|scripts/|tools/|DESIGN/|\.github/)|\.md$|^(LICENSE|\.gitattributes|\.gitignore|example\.config\.yaml)$'
           if ! git diff --name-only "${last}..HEAD" | grep -Evq "$non_code"; then
             echo "only docs/scripts/CI paths changed since ${last} — no release"
             exit 0
