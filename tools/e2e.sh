@@ -122,6 +122,21 @@ expect "apply mixed types" 200
 digq mail.e2e.example.com MX | grep -q "10 mx.e2e.example.com." && ok "MX served" || bad "MX missing"
 digq v6.e2e.example.com AAAA | grep -qi "2001:db8::1" && ok "AAAA served" || bad "AAAA missing"
 
+# regression: TXT longer than one 255-octet character-string (DKIM p= values
+# are ~400 chars). Render must chunk it; a single >255 quoted string makes
+# BIND reject the WHOLE zone file (production symptom: reload never applies,
+# broker rolls back with drift_after_reload). Re-applying the identical op
+# must report changed:false, proving the chunked round trip is byte-exact.
+DKIM_P=$(python3 -c "print('A'*392)")
+req POST "/rzovr/v1/zones/e2e.example.com/records:apply" "$TOKEN" \
+	"{\"ops\":[{\"op\":\"add\",\"name\":\"dkim._domainkey\",\"type\":\"TXT\",\"ttl\":300,\"rdata\":\"v=DKIM1; k=rsa; p=$DKIM_P\"}]}"
+expect "apply oversized TXT (DKIM-shaped)" 200
+digq "dkim._domainkey.e2e.example.com" TXT | grep -q "v=DKIM1" && ok "long TXT served (chunked render loaded)" || bad "long TXT not served"
+req POST "/rzovr/v1/zones/e2e.example.com/records:apply" "$TOKEN" \
+	"{\"ops\":[{\"op\":\"add\",\"name\":\"dkim._domainkey\",\"type\":\"TXT\",\"ttl\":300,\"rdata\":\"v=DKIM1; k=rsa; p=$DKIM_P\"}]}"
+expect "re-apply identical long TXT" 200
+[ "$(jget data.changed)" = "False" ] && ok "long TXT round-trip idempotent" || bad "long TXT round-trip changed=true (parse/render mismatch)"
+
 echo "== dump / desired-set =="
 req GET "/rzovr/v1/zones/e2e.example.com/records" "$TOKEN"; expect "dump records" 200
 NREC=$(echo "$RESP_BODY" | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["data"]["records"]))' 2>/dev/null)

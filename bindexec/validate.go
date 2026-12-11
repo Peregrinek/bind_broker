@@ -154,6 +154,9 @@ func ValidateRecord(rec *Record) error {
 		if rec.Rdata == "" {
 			return fmt.Errorf("TXT rdata must not be empty")
 		}
+		if len(rec.Rdata) > 65535 {
+			return fmt.Errorf("TXT rdata too long: %d bytes (max 65535)", len(rec.Rdata))
+		}
 	}
 	if rec.TTL == 0 {
 		// caller fills default TTL before validation; guard anyway

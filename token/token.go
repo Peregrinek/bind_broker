@@ -97,6 +97,12 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	// Keep the store file's existing owner: running the offline token
+	// subcommands as root must not flip tokens.json to root:root and lock the
+	// bbkr daemon (User=bbkr) out of its own store on the next start/reload.
+	if err := preserveOwner(tmpName, path); err != nil {
+		return err
+	}
 	if err := os.Chmod(tmpName, perm); err != nil {
 		return err
 	}

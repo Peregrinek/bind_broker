@@ -147,12 +147,7 @@ req POST "/rzovr/v1/zones/$HARSH_ZONE/records:apply" "$TOKEN" 'not json at all';
 req POST "/rzovr/v1/zones/$HARSH_ZONE/records:apply" "$TOKEN" '[]';                             expect_4xx "wrong JSON shape (array)"
 req POST "/rzovr/v1/zones/$HARSH_ZONE/records:apply" "$TOKEN" '{"ops":[]}';                     expect_4xx "empty ops"
 req GET  "/rzovr/v1/zones/$HARSH_ZONE/records:apply" "$TOKEN"
-# NOTE: the router resolves GET /zones/{z}/records:apply to the records dump
-# (action suffix ignored for GET) -> 200. Harmless, but arguably should be 405.
-case "$RESP_CODE" in
-	5*) bad "GET on :apply action -> 5xx ($RESP_CODE)" ;;
-	*)  ok "GET on :apply action tolerated ($RESP_CODE, non-5xx; router ignores action on GET)" ;;
-esac
+expect "GET on :apply action" 405 method_not_allowed
 req PUT  "/rzovr/v1/zones/$HARSH_ZONE:reload" "$TOKEN" '{}';                                    expect_4xx "wrong method on :reload"
 req POST "/rzovr/v1/zones/$HARSH_ZONE/records:apply" "$TOKEN" '{"ops":"nope"}';                 expect_4xx "ops not an array"
 req POST "/rzovr/v1/zones/$HARSH_ZONE/records:apply" "$TOKEN" \

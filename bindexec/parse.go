@@ -85,10 +85,12 @@ func rrToRecord(rr dns.RR, origin string) (*Record, error) {
 	case *dns.CAA:
 		rec.Rdata = fmt.Sprintf("%d %s %q", v.Flag, strings.ToLower(v.Tag), v.Value)
 	case *dns.TXT:
-		// Broker-rendered TXT is always a single string; multi-string TXT
-		// (rare, foreign) is joined with spaces. The zone parser keeps
+		// Broker-rendered TXT is chunked into <=255-octet strings (quoteTXT);
+		// join WITHOUT separator so the round trip is byte-exact. This also
+		// matches how SPF/DKIM consumers read multi-string TXT (RFC 7208
+		// mandates concatenation without spaces). The zone parser keeps
 		// backslash escapes, so undo our quoting escapes here.
-		rec.Rdata = unescapeTXT(strings.Join(v.Txt, " "))
+		rec.Rdata = unescapeTXT(strings.Join(v.Txt, ""))
 	default:
 		return nil, fmt.Errorf("unsupported record type %q in zone file", rtype)
 	}

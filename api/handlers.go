@@ -109,9 +109,16 @@ func (s *Server) mutateZone(zone string, mutate func(*bindexec.ZoneFile) (bool, 
 			err = s.waitSerial(zone, uint32(serial), signed)
 		}
 		if err != nil {
+			// diagnose BEFORE rolling back: zonestatus still shows the failed
+			// generation's raw/signed serials
+			hint := s.signerStallHint(zone)
 			s.rollback(path, zone, serial)
+			msg := err.Error() + "; previous generation restored"
+			if hint != "" {
+				msg += "; " + hint
+			}
 			return false, 0, "", &apiError{status: http.StatusBadGateway, code: "drift_after_reload",
-				msg: err.Error() + "; previous generation restored"}
+				msg: msg}
 		}
 	}
 	s.updateRegistrySerial(zone, serial)
@@ -134,6 +141,44 @@ func (s *Server) waitSerial(zone string, serial uint32, signed bool) error {
 		return s.res.WaitForSerialAtLeast(zone, serial, dnssecSettleTimeout)
 	}
 	return s.res.WaitForSerial(zone, serial, 5*time.Second)
+}
+
+// signerStallHint diagnoses the most common drift cause on inline-signed
+// zones: named loaded the new raw version but the signer never produced a
+// matching signed version (served serial stays on the old signed lineage —
+// stale .signed/.signed.jnl state after an incident). Without this hint the
+// failure is indistinguishable from a generic reload problem; with it the
+// operator knows the one-call reset (toggle dnssec off/on).
+func (s *Server) signerStallHint(zone string) string {
+	st, err := s.rndc.ZoneStatus(zone)
+	if err != nil {
+		return ""
+	}
+	raw, rawOK := zonestatusSerial(st, "serial:")
+	signed, signedOK := zonestatusSerial(st, "signed serial:")
+	if !rawOK || !signedOK || signed >= raw {
+		return "" // not the stalled-signer shape; leave the generic error as-is
+	}
+	return fmt.Sprintf("named loaded raw serial %d but still serves signed serial %d: "+
+		"the inline signer appears stalled; reset it with POST dnssec {\"enabled\":false} "+
+		"then {\"enabled\":true} on this zone", raw, signed)
+}
+
+// zonestatusSerial extracts a "<field> <N>" line from rndc zonestatus output.
+func zonestatusSerial(out, field string) (uint64, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, field) {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) >= 2 {
+			if v, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+				return v, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // serialFloor returns the SOA serial a new generation must be derived from:

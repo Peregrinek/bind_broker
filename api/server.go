@@ -424,14 +424,12 @@ func (s *Server) routeHandler(method, route, action string) handler {
 			return s.hZoneAdopt
 		}
 	case "/rzovr/v1/zones/{zone}/records":
-		switch method {
-		case http.MethodGet:
+		switch {
+		case method == http.MethodGet && action == "":
 			return s.hRecordsGet
-		case http.MethodPost:
-			if action == "apply" {
-				return s.hRecordsApply
-			}
-		case http.MethodPut:
+		case method == http.MethodPost && action == "apply":
+			return s.hRecordsApply
+		case method == http.MethodPut && action == "":
 			return s.hRecordsPut
 		}
 	case "/rzovr/v1/zones/{zone}/dnssec":

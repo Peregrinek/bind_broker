@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Render serializes a ZoneFile to master-file format. Output is
@@ -70,23 +71,51 @@ func renderRdata(r *Record) string {
 	}
 }
 
-// quoteTXT escapes raw text into a single quoted TXT string.
+// quoteTXT escapes raw text into one or more quoted TXT strings. RFC 1035
+// caps each character-string at 255 octets and BIND rejects longer quoted
+// strings with a syntax error that fails the WHOLE zone file load (observed
+// in production with a 2048-bit DKIM p= value: the reload never applied and
+// the broker rolled back with drift_after_reload). Long values are therefore
+// split into <=255-octet chunks at rune boundaries; resolvers concatenate a
+// TXT record's strings and the parse side joins them back without separator,
+// so the round trip is byte-exact.
 func quoteTXT(s string) string {
+	const maxChunk = 255
+	if s == "" {
+		return `""`
+	}
 	var b strings.Builder
+	for len(s) > 0 {
+		n := 0
+		for n < len(s) {
+			_, size := utf8.DecodeRuneInString(s[n:])
+			if n+size > maxChunk {
+				break
+			}
+			n += size
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		writeQuotedTXTString(&b, s[:n])
+		s = s[n:]
+	}
+	return b.String()
+}
+
+func writeQuotedTXTString(b *strings.Builder, s string) {
 	b.WriteByte('"')
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
+		switch s[i] {
 		case '"':
 			b.WriteString(`\"`)
 		case '\\':
 			b.WriteString(`\\`)
 		default:
-			b.WriteByte(c)
+			b.WriteByte(s[i])
 		}
 	}
 	b.WriteByte('"')
-	return b.String()
 }
 
 // NewZoneFile builds the initial model for zone creation (DESIGN §3.2).
