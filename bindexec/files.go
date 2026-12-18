@@ -1,14 +1,56 @@
 package bindexec
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 )
+
+// FindNamedCheckzone locates the named-checkzone binary: prefer the directory
+// of the configured rndc (same BIND package), then $PATH. "" when absent.
+func FindNamedCheckzone(rndcPath string) string {
+	if rndcPath != "" {
+		cand := filepath.Join(filepath.Dir(rndcPath), "named-checkzone")
+		if st, err := os.Stat(cand); err == nil && st.Mode()&0111 != 0 {
+			return cand
+		}
+	}
+	if p, err := exec.LookPath("named-checkzone"); err == nil {
+		return p
+	}
+	return ""
+}
+
+// CheckZoneFile runs `named-checkzone <zone> <file>` on rendered master-file
+// data (opt-in pre-write guard, validation.named_checkzone). Content-only:
+// no DNS queries, no delegation state involved.
+func CheckZoneFile(bin, zone string, data []byte) error {
+	tmp, err := os.CreateTemp("", "bbkr-checkzone-*.db")
+	if err != nil {
+		return fmt.Errorf("checkzone temp: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("checkzone temp write: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("checkzone temp close: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, zone, tmp.Name()).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, Tail(string(out)))
+	}
+	return nil
+}
 
 // WriteZoneFile writes a master file atomically (temp + fsync + rename in the
 // same directory) and keeps the previous generation as <file>.prev for

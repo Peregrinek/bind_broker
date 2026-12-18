@@ -321,6 +321,10 @@ EOF
 
 	local bbkr; bbkr=$(find_bbkr)
 	if [ "$NO_BBKR" != 1 ] && [ -n "$bbkr" ]; then
+		# run from a copy on the Linux fs: executing a /mnt/... (drvfs) binary
+		# right after Windows-side rebuilds can segfault on stale 9p page cache
+		install -m 0755 "$bbkr" "$RUN/bbkr" || die "cannot stage bbkr binary to $RUN/bbkr"
+		bbkr="$RUN/bbkr"
 		log "bbkr instances ($bbkr)"
 		local ns ip
 		for entry in "parent:$PARENT_IP" "child:$CHILD_IP"; do
