@@ -60,7 +60,7 @@ _bbkr_rest() {
 	_BBKR_HTTP="${out##*$'\n'}"
 	_BBKR_BODY="${out%$'\n'*}"
 	if [ -z "$_BBKR_HTTP" ] || [ "$_BBKR_HTTP" = "000" ]; then
-		_err "cannot reach ${BBKR_SERVER}${p} — TLS trust? set BBKR_CA_BUNDLE=/path/broker.crt or BBKR_INSECURE=1 for self-signed backends"
+		_err "cannot reach ${BBKR_SERVER}${p} — check BBKR_SERVER (must include https://); for self-signed backends set BBKR_CA_BUNDLE=/path/broker.crt or BBKR_INSECURE=1"
 		return 1
 	fi
 	return 0
@@ -73,8 +73,10 @@ _bbkr_code() {
 
 # _bbkr_find_zone <fulldomain> -> sets _BBKR_ZONE / _BBKR_REL
 # Probes longest candidate zone first; a zone counts when GET /zones/{z}
-# returns envelope code 0 (managed). 403 (token scope) is reported loudly —
-# silently falling through would hide a mis-scoped token.
+# returns envelope code 0 (managed). ONLY 404 means "not here, walk up" —
+# every other non-zero code aborts loudly: silently treating 401/5xx as
+# "zone missing" hides misconfigured tokens/servers behind a misleading
+# "no broker-managed zone found" (learned the hard way in the field).
 _BBKR_ZONE=""
 _BBKR_REL=""
 _bbkr_find_zone() {
@@ -84,18 +86,38 @@ _bbkr_find_zone() {
 	while [ -n "$rest" ] && [ "$rest" != "${rest#*.}" ]; do
 		_bbkr_rest GET "/rzovr/v1/zones/${rest}" || return 1
 		code=$(_bbkr_code)
-		if [ "$code" = "0" ]; then
-			_BBKR_ZONE="$rest"
-			_BBKR_REL="$rel"
-			return 0
-		fi
-		if [ "$code" = "403" ]; then
-			_err "zone ${rest} exists but the token may not cover it (403): $_BBKR_BODY"
-		fi
+		_debug "dns_bbkr: probe zone '${rest}' -> HTTP ${_BBKR_HTTP} envelope code='${code}'"
+		case "$code" in
+			0)
+				# code 0 alone is NOT enough: zone detail also answers for zones
+				# that are merely SERVED by named (managed:false) — writing to
+				# those returns 403 not_managed. Only broker-managed zones count.
+				if grep -q '"managed":true' <<<"$_BBKR_BODY"; then
+					_BBKR_ZONE="$rest"
+					_BBKR_REL="$rel"
+					return 0
+				fi
+				_debug "dns_bbkr: zone '${rest}' is served but not broker-managed; walking up"
+				;;
+			404) ;; # not managed on this broker; walk up one label
+			401)
+				_err "broker rejected the token (401): BBKR_TOKEN is invalid/revoked, or was created on a DIFFERENT broker than BBKR_SERVER (${BBKR_SERVER})"
+				return 1
+				;;
+			403)
+				_err "zone ${rest} exists but the token does not cover it (403): $_BBKR_BODY"
+				_err "re-issue it: bbkr token create --id <id> --role admin --zones '<zone>,*.<zone>'"
+				return 1
+				;;
+			*)
+				_err "unexpected response probing zone ${rest}: HTTP ${_BBKR_HTTP} body: $(printf '%s' "$_BBKR_BODY" | head -c 300)"
+				return 1
+				;;
+		esac
 		rel="${rel}.${rest%%.*}"
 		rest="${rest#*.}"
 	done
-	_err "no broker-managed zone found for ${fd} (probed down to two-label zones)"
+	_err "no broker-managed zone found for ${fd} (every candidate returned 404 down to two-label zones — is BBKR_SERVER the broker that manages it?)"
 	return 1
 }
 
