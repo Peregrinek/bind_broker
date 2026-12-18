@@ -24,6 +24,10 @@ type Config struct {
 	ZoneGuard Guard   `yaml:"zone_guard"`
 	DNSSEC    DNSSEC  `yaml:"dnssec"`
 	Logging   Logging `yaml:"logging"`
+	// Validation holds opt-in write-path hardening. Kept OFF by default: the
+	// broker stays permissive so deployments are never blocked by extra
+	// local checks (see validation.named_checkzone).
+	Validation Validation `yaml:"validation"`
 }
 
 type Rndc struct {
@@ -45,6 +49,20 @@ type Logging struct {
 	AuditKeepDays int    `yaml:"audit_keep_days"`
 }
 
+// Validation configures optional pre-write checks. All are opt-in (default
+// false) on purpose: they are a safety net against renderer defects, not a
+// gatekeepers — the broker must keep working on hosts where zones are not
+// delegated yet or serve purely internal views.
+type Validation struct {
+	// NamedCheckzone runs `named-checkzone <zone> <file>` on every rendered
+	// master file BEFORE it is written (create / records:apply / desired-set /
+	// adopt). Failures return 400 invalid_zone with the checker output and
+	// never touch disk. Content-only validation: no DNS queries, no opinion
+	// about delegation. Requires the named-checkzone binary (auto-detected
+	// next to rndc.path, else $PATH; missing binary = warn + skip).
+	NamedCheckzone bool `yaml:"named_checkzone"`
+}
+
 func Defaults() *Config {
 	return &Config{
 		Listen:   "127.0.0.1:9477",
@@ -57,6 +75,7 @@ func Defaults() *Config {
 		Rndc:     Rndc{Path: "/usr/sbin/rndc", TimeoutS: 10},
 		DNSSEC:   DNSSEC{Policy: "default", KeyDirectory: "/var/lib/bind/keys"},
 		Logging:  Logging{Level: "info", AuditKeepDays: 30},
+		// Validation zero value = all checks off (opt-in by design)
 	}
 }
 

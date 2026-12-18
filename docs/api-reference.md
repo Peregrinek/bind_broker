@@ -71,7 +71,7 @@ bbkr token list
 | `error` | HTTP | 含义 |
 |---|---|---|
 | `bad_request` | 400 | body 缺失 / JSON 非法 / 字段不可解析 |
-| `invalid_zone` | 400 | zone 名不合法、超出 `zone_guard` 白名单，或变更后 zone 不可被 named 加载（NS/glue 规则，见 §6.2） |
+| `invalid_zone` | 400 | zone 名不合法、超出 `zone_guard` 白名单，变更后 zone 不可被 named 加载（NS/glue 规则，见 §6.2），或（启用 `validation.named_checkzone` 时）写盘前 `named-checkzone` 预检失败（不碰盘，错误信息含 checker 输出） |
 | `invalid_record` | 400 | 记录校验失败（类型白名单 / name 规则 / rdata 格式），message 带字段级原因 |
 | `invalid_token` | 401 | 缺失或无效的 Bearer token |
 | `forbidden` | 403 | reader 角色调用变更 verb |

@@ -91,7 +91,12 @@ func (s *Server) mutateZone(zone string, mutate func(*bindexec.ZoneFile) (bool, 
 	}
 	serial := bindexec.NextSerial(s.serialFloor(zone, zf.SOA.Serial), time.Now())
 	zf.SOA.Serial = serial
-	if err := bindexec.WriteZoneFile(path, bindexec.Render(zf)); err != nil {
+	rendered := bindexec.Render(zf)
+	if err := s.precheckZoneFile(zone, rendered); err != nil {
+		return false, 0, bindexec.Tail(err.Error()), ae(http.StatusBadRequest, "invalid_zone",
+			"named-checkzone rejected the rendered zone: "+err.Error())
+	}
+	if err := bindexec.WriteZoneFile(path, rendered); err != nil {
 		return false, 0, "", ae(http.StatusInternalServerError, "write_failed", err.Error())
 	}
 	out, err := s.rndc.Reload(zone)
@@ -179,6 +184,23 @@ func zonestatusSerial(out, field string) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// precheckZoneFile optionally validates a rendered master file with
+// named-checkzone BEFORE it touches disk (validation.named_checkzone,
+// default off). Missing binary = warn + skip, never block the write path.
+func (s *Server) precheckZoneFile(zone string, data []byte) error {
+	cfg := s.Cfg()
+	if !cfg.Validation.NamedCheckzone {
+		return nil
+	}
+	bin := bindexec.FindNamedCheckzone(cfg.Rndc.Path)
+	if bin == "" {
+		s.log.Warn("validation.named_checkzone enabled but named-checkzone not found; skipping",
+			"zone", zone, "rndc_path", cfg.Rndc.Path)
+		return nil
+	}
+	return bindexec.CheckZoneFile(bin, zone, data)
 }
 
 // serialFloor returns the SOA serial a new generation must be derived from:
@@ -361,7 +383,12 @@ func (s *Server) hZoneCreate(ctx *hctx) resInfo {
 		return fail(ctx, ae(http.StatusBadRequest, "invalid_zone", err.Error()))
 	}
 	// addzone requires the master file to exist first (DESIGN §0.1)
-	if err := bindexec.WriteZoneFile(path, bindexec.Render(zf)); err != nil {
+	rendered := bindexec.Render(zf)
+	if err := s.precheckZoneFile(zone, rendered); err != nil {
+		return fail(ctx, ae(http.StatusBadRequest, "invalid_zone",
+			"named-checkzone rejected the rendered zone: "+err.Error()))
+	}
+	if err := bindexec.WriteZoneFile(path, rendered); err != nil {
 		return fail(ctx, ae(http.StatusInternalServerError, "write_failed", err.Error()))
 	}
 	policy := ""
@@ -621,7 +648,12 @@ func (s *Server) hZoneAdopt(ctx *hctx) resInfo {
 	}
 	zf := dump.Model
 	zf.Origin = zone
-	if err := bindexec.WriteZoneFile(path, bindexec.Render(zf)); err != nil {
+	adoptRendered := bindexec.Render(zf)
+	if err := s.precheckZoneFile(zone, adoptRendered); err != nil {
+		return fail(ctx, ae(http.StatusBadRequest, "invalid_zone",
+			"named-checkzone rejected the adopted zone content: "+err.Error()))
+	}
+	if err := bindexec.WriteZoneFile(path, adoptRendered); err != nil {
 		return fail(ctx, ae(http.StatusInternalServerError, "write_failed", err.Error()))
 	}
 

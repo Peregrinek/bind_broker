@@ -60,3 +60,14 @@ dnssec:
 logging:
   level: "info"            # debug | info | warn | error
   audit_keep_days: 30      # audit-*.jsonl.tar.gz retention; 0 = keep forever
+
+validation:
+  # Opt-in pre-write hardening (default false). When enabled, every rendered
+  # master file is validated with `named-checkzone` BEFORE it is written
+  # (create / records:apply / desired-set PUT / adopt); failures return
+  # 400 invalid_zone with the checker output and never touch disk.
+  # Content-only check: no DNS queries, no delegation state involved — it
+  # does NOT require the zone to be pointed at this server. Kept off by
+  # default so the broker stays permissive; the binary is auto-detected next
+  # to rndc.path (else $PATH); missing binary = warn + skip.
+  named_checkzone: false
