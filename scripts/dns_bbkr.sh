@@ -29,6 +29,12 @@
 #
 # Env summary: BBKR_SERVER, BBKR_TOKEN (required); BBKR_CA_BUNDLE or
 # BBKR_INSECURE=1 (self-signed backends); BBKR_TTL (default 60).
+#
+# Persistence: on the first successful run both values are saved PLAINTEXT
+# into ~/.acme.sh/account.conf (mode 600) and re-applied automatically on
+# later runs. Note that account.conf is sourced by acme.sh and therefore
+# SHADOWS env exports — after rotating the token, update account.conf too
+# (or remove the two BBKR_* lines there and run once with fresh exports).
 
 # --- standalone-test shims (acme.sh provides these when sourced normally) ---
 if ! command -v _err >/dev/null 2>&1; then
@@ -126,10 +132,27 @@ _bbkr_creds() {
 		_err "set BBKR_SERVER (e.g. https://ns.yourserver.net) and BBKR_TOKEN (bb_...)"
 		return 1
 	fi
+	# Guard against a stale entry saved by an older plugin version: acme.sh
+	# SOURCES account.conf at startup, so a stored BBKR_TOKEN overrides the
+	# exported env — if that stored value is an encoded wrapper (or an old
+	# token), the broker answers 401 and no export can win. Fix = edit
+	# ~/.acme.sh/account.conf.
+	case "${BBKR_TOKEN}" in
+		__ACME_BASE64__*)
+			_err "BBKR_TOKEN is a stale __ACME_BASE64__ wrapper from an older plugin version."
+			_err "Remove the BBKR_TOKEN/BBKR_SERVER lines from ~/.acme.sh/account.conf, then re-run with the plaintext token exported."
+			return 1
+			;;
+	esac
 	# normalize: no trailing slash
 	BBKR_SERVER="${BBKR_SERVER%/}"
+	# Persist PLAINTEXT (no base64 wrapper): account.conf is chmod 600 and is
+	# sourced on the next acme.sh run, so the values come back as-is and the
+	# plugin works without re-exporting. Caveat: the stored values then SHADOW
+	# later env exports — after rotating the token, also update account.conf
+	# (or delete the two lines and run once with fresh exports).
 	_saveaccountconf BBKR_SERVER "$BBKR_SERVER"
-	_saveaccountconf BBKR_TOKEN "$BBKR_TOKEN" base64
+	_saveaccountconf BBKR_TOKEN "$BBKR_TOKEN"
 	return 0
 }
 
